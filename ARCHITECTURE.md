@@ -26,6 +26,8 @@ Candidate source starts at remote `dev` `ea0bc07`, separate from the extensive s
 
 `policy.py` admits owned metadata to reader-or-higher and project management/content/issuance to admin/manager/member; retired service leaves are neither required nor sufficient. Native legacy/custom/group/domain implications remain authoritative. Hard project/core/system/original-reduced-token ceilings survive operator `@`; verified human system-admin is separate. `main.py` exposes `/v1/policy/capabilities` from the identical action engine. ConfigMap/Secret bodies, logs, shell and kubeconfig are not reader metadata.
 
+The health router keeps cached GETs under inventory access. Its on-demand POST probes the owned cluster and writes a shared cache result, so it additionally requires `drover:health:check`. The common action engine allows reduced Keystone tokens only on its non-secret inventory allowlist, even under permissive operator rules. Ordinary human sessions still use current native roles: an old reader role alone is not a delegation marker. Web or MCP clients making Drover REST calls face the same server-side checks; Drover has no MCP server to qualify separately.
+
 `config.py` uses standard `[oslo_policy]` file/directories, replacing Drover-specific policy-file settings. Kolla mounts the operator config directory into API/worker `/etc/drover:ro` without writing policy. `delegation.py` continues native configured provider-role attenuation and rejects application-service roles as guest grants. No IAM mutation, executor runtime, worker/network rewrite or credential expansion is included. Existing001–004 remain immutable; the exact already-applied additive005 is recognized, with unsupported requester/cleanup data refused by canonical migration/startup/readiness. Final local evidence and release/deployment boundaries are in `docs/release-0.4.16.md`.
 
 ### Quota admission and revocation-fence candidate 0.4.17
@@ -333,9 +335,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "2ab34a6adb3bb8c48de9649b26f82459de56bedecdf99b6b7e3bd86f6669420a",
-  "reviewed_at": "2026-11-14T08:12:30Z",
-  "summary": "0.4.20 status labels on items 6-8 corrected; log-window statement narrowed to what was observed."
+  "source_sha256": "06e2a31db36dfe371c41620f07bb2f629083d070cfaefbfe2d7318a365ac229e",
+  "reviewed_at": "2026-12-22T11:11:20Z",
+  "summary": "Gate on-demand health probes and cache writes with project write policy; keep reduced tokens inventory-only and preserve current-role human sessions. No deployment or architecture change."
 }
 ```
 <!-- architecture-review:end -->

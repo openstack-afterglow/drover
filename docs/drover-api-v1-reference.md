@@ -119,8 +119,8 @@ Requests carrying `Idempotency-Key` retain structured reason/message/quota but *
 - **응답 (200 OK)**: `K3sClusterHealth`
 
 ### `POST /v1/clusters/{cluster_id}/health/check`
-- **설명**: 단일 클러스터에 대해 즉시 헬스 체크 재검증을 트리거 (Rate limit: 3/min).
-- **인증**: `X-Auth-Token` 필수.
+- **설명**: 소유 클러스터를 즉시 프로브하고 캐시 결과를 갱신한다 (Rate limit: 3/min).
+- **인가**: 기존 인벤토리 조회 권한과 `drover:health:check`가 모두 필요하다. 기본적으로 프로젝트 member/manager/admin 또는 검증된 system admin이 가능하다. reader 및 권한이 제한된 토큰은 캐시 조회만 가능하며, 즉시 갱신은 403이다.
 - **응답 (200 OK)**: `K3sClusterHealth`
 
 ---
