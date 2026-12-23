@@ -143,6 +143,7 @@ DEFAULT_RULES: list[policy.RuleDefault] = [
     _project_rule("drover:workloads:write"),
     _project_rule("drover:sandbox:connect"),
     _project_rule("drover:certificates:rotate"),
+    _project_rule("drover:health:check"),
     policy.RuleDefault("drover:templates:manage", "rule:context_is_admin"),
     policy.RuleDefault("drover:admin", "rule:context_is_admin"),
 ]
@@ -151,14 +152,6 @@ _SYSTEM_ACTIONS = frozenset({"drover:admin", "drover:templates:manage"})
 _READ_ACTIONS = frozenset({"drover:clusters:list", "drover:clusters:get", "drover:operations:get"})
 _MANAGE_ROLES = frozenset({"admin", "manager", "member"})
 _READ_ROLES = _MANAGE_ROLES | {"reader"}
-_RESTRICTED_ACTIONS = _SYSTEM_ACTIONS | frozenset({
-    "drover:access:admin", "drover:clusters:create", "drover:clusters:scale",
-    "drover:clusters:delete", "drover:clusters:reauthorize", "drover:clusters:retire_credentials",
-    # Guest/control application credentials carry provider member authority, not
-    # permission to mint further access or mutate other clusters in the project.
-    "drover:access:get", "drover:access:read", "drover:workloads:write", "drover:certificates:rotate",
-    "drover:sandbox:connect",
-})
 _ACTIONS = tuple(sorted(rule.name for rule in DEFAULT_RULES if rule.name.startswith("drover:")))
 # UI labels only: never inserted into credentials or delegated to Keystone.
 _CAPABILITY_ACTIONS = {
@@ -244,7 +237,8 @@ def authorize(
             allowed = False
         if rule_name in _SYSTEM_ACTIONS and not creds["is_system_admin"]:
             allowed = False
-        if token_info.get("credential_restricted") is True and rule_name in _RESTRICTED_ACTIONS:
+        # An explicitly reduced token gets only the non-secret inventory allowlist.
+        if token_info.get("credential_restricted") is True and rule_name not in _READ_ACTIONS:
             allowed = False
         if allowed:
             try:

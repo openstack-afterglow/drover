@@ -169,3 +169,53 @@ async def test_core_member_mutations_pass_policy_before_owned_resource_lookup(na
         response = await client.request(method, path, json=body, headers={"X-Auth-Token": "current-token"})
     assert response.status_code == 404
     lookup.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("role", "reduced", "system_admin", "rule", "status"), [
+    ("reader", False, False, "@", 403),
+    ("reader", True, False, "@", 403),
+    ("admin", True, True, "@", 403),
+    ("member", False, False, "!", 403),
+    ("member", False, False, None, 200),
+    ("manager", False, False, None, 200),
+])
+async def test_health_refresh_respects_write_ceiling(
+    native_principal, monkeypatch, tmp_path, role, reduced, system_admin, rule, status,
+):
+    from drover import policy
+    from drover.config import Settings
+    from drover.models.schemas import K3sClusterHealth
+
+    auth = native_principal
+    auth.update(roles=[role], is_system_admin=system_admin)
+    # Use the auth-produced flag; deliberately test it together with an admin claim.
+    auth["credential_restricted"] = reduced
+    if rule is not None:
+        path = tmp_path / "policy.yaml"
+        path.write_text(f'"drover:health:check": "{rule}"\n')
+        monkeypatch.setattr(policy, "get_settings", lambda: Settings(oslo_policy_policy_file=str(path)))
+    result = K3sClusterHealth(cluster_id="c", cluster_name="cluster", status="HEALTHY",
+                              api_server_reachable=True, healthz_ok=True, reachability="direct", checked_at="2026-01-01T00:00:00Z")
+    cluster = {"id": "c", "status": "ACTIVE"}
+    lookup = AsyncMock(return_value=cluster)
+    probe = AsyncMock(return_value=result)
+    store = AsyncMock()
+    monkeypatch.setattr("drover.api.health.k3s_cluster.get_cluster", lookup)
+    monkeypatch.setattr("drover.api.health.k3s_health.get_health_result", AsyncMock(return_value=result))
+    monkeypatch.setattr("drover.api.health.k3s_health.check_cluster_health", probe)
+    monkeypatch.setattr("drover.api.health.k3s_health.store_health_result", store)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://native") as client:
+        headers = {"X-Auth-Token": "test-token"}
+        assert (await client.get("/v1/clusters/c/health", headers=headers)).status_code == 200
+        lookup.reset_mock()
+        response = await client.post("/v1/clusters/c/health/check", headers=headers)
+    assert response.status_code == status
+    if status == 200:
+        lookup.assert_awaited_once_with(auth["project_id"], "c")
+        probe.assert_awaited_once_with({**cluster, "project_id": auth["project_id"]})
+        store.assert_awaited_once_with("c", result)
+    else:
+        lookup.assert_not_called()
+        probe.assert_not_called()
+        store.assert_not_called()
