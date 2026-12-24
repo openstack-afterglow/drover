@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -15,6 +16,23 @@ from drover.services import store as k3s_cluster
 
 router = APIRouter()
 _logger = logging.getLogger(__name__)
+_REJECTION_LOG_SECONDS = 60.0
+_rejection_log = {"next": 0.0, "suppressed": 0}
+
+
+def _log_rejected_token(source_ip: str) -> None:
+    """Log at most one rejected token per interval and process; never log the token itself."""
+    now = time.monotonic()
+    if now < _rejection_log["next"]:
+        _rejection_log["suppressed"] += 1
+        return
+    _logger.warning(
+        "k3s callback rejected: invalid, expired or used token from %s (req_id=%s, %d earlier rejections not logged)",
+        source_ip,
+        get_request_id() or "",
+        _rejection_log["suppressed"],
+    )
+    _rejection_log.update(next=now + _REJECTION_LOG_SECONDS, suppressed=0)
 
 
 @router.post("/callback")
@@ -51,13 +69,9 @@ async def k3s_callback(request: Request, req: K3sCallbackRequest):
         token_data = await k3s_cluster.consume_callback_token(req.token)
 
     if not token_data:
-        req_id = get_request_id() or ""
-        _logger.warning("k3s callback received with invalid/expired token from %s (req_id=%s)", source_ip, req_id)
-        await operations.fail_waiting_callback_operations(
-            reason="Invalid, expired, or reused callback token",
-            request_id=req_id,
-            source_ip=source_ip,
-        )
+        # An unauthenticated caller must not change any state. Lost callbacks are handled per
+        # operation by operations.recover_expired_callback_operations.
+        _log_rejected_token(source_ip)
         raise HTTPException(status_code=403, detail="Forbidden")
     project_id = token_data["project_id"]
     cluster_id = token_data["cluster_id"]

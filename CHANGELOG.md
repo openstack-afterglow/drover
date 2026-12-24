@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — callback token isolation
+
+### 한국어
+
+- 상태: **미배포**.
+- 보안 수정: 무효·만료·사용된 토큰으로 `POST /v1/callback`을 호출하면 모든 프로젝트의 생성 대기 클러스터가 `ERROR`가 되던 결함을 고쳤다. 인증 없이 호출할 수 있었고, 정상 VM의 재전송으로도 발생할 수 있었다. 이제 `403`으로 거부하고 상태를 바꾸지 않는다.
+
+### English
+
+- Status: **not deployed**.
+- Security fix: calling `POST /v1/callback` with an invalid, expired or used token marked every cluster waiting for creation, in all projects, as `ERROR`. No authentication was needed, and a normal VM resending its callback could also trigger it. Such requests now get `403` and change nothing.
+
 ## 0.4.21 — application templates and shorter node bootstrap
 
 ### 한국어
