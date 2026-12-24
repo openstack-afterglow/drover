@@ -731,7 +731,7 @@ async def reconcile_cluster(
             status_reason = f"Reconciliation failed: {'; '.join(reasons)}"
         elif cluster_dict.get("status") == "ERROR" and (
             (cluster_dict.get("status_reason") or "").startswith(operations.RECONCILIATION_REASON_PREFIX)
-            # Rows written before 0.4.21 carry the raw job error; recorded operations decide those.
+            # Rows written before 0.4.22 carry the raw job error; recorded operations decide those.
             or await operations.cluster_error_is_reconciliation_owned(project_id, cluster_id)
         ):
             new_status = "ACTIVE"

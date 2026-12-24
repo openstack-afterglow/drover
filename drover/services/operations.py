@@ -326,7 +326,7 @@ async def reconciliation_owns_error(session: AsyncSession, cluster: K3sCluster) 
 
     The latest create must have succeeded and the latest operation of every other kind that can fail the
     cluster must not be failed or unfinished. The current reason must also belong to a recorded reconcile:
-    either the reconciler's own finding, or (rows written before 0.4.21) the exact error that
+    either the reconciler's own finding, or (rows written before 0.4.22) the exact error that
     the failed reconcile operation stored in the same transaction. Missing history is not proof.
     """
     if cluster.status != "ERROR" or cluster.deleted_at is not None:

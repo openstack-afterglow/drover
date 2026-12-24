@@ -1,39 +1,43 @@
 # Changelog
 
-## Unreleased — callback token isolation
+## 0.4.22 — callback token isolation, error recovery and bootstrap failure reports
 
 ### 한국어
 
 - 상태: **미배포**.
 - 보안 수정: 무효·만료·사용된 토큰으로 `POST /v1/callback`을 호출하면 모든 프로젝트의 생성 대기 클러스터가 `ERROR`가 되던 결함을 고쳤다. 인증 없이 호출할 수 있었고, 정상 VM의 재전송으로도 발생할 수 있었다. 이제 `403`으로 거부하고 상태를 바꾸지 않는다.
+- 수정: OpenStack의 일시 장애(5xx, 시간 초과, 연결 오류)로 상태 점검이 실패해도 정상 클러스터가 `ERROR`가 되지 않는다. 실패는 operation에 남는다.
+- 수정: 상태 점검 실패로 `ERROR`가 된 정상 클러스터를 재인가할 수 있고, 다음 정상 점검에서 `ACTIVE`로 돌아온다. 이전 버전이 남긴 `ERROR`에도 적용된다. 생성·스케일·삭제·인증서 교체 실패는 제외된다.
+- 추가: `GET /v1/clusters/{id}/authorization` 응답의 `can_reauthorize`는 지금 재인가를 받을 수 있는 상태인지 알려 준다.
+- 수정: 서버 노드의 부트스트랩 실패를 Ubuntu와 FCOS 모두 정해진 문구로 보고한다. 네트워크가 늦게 준비되면 180초까지 기다린다.
+- 영향: DB migration 없음.
 
 ### English
 
 - Status: **not deployed**.
 - Security fix: calling `POST /v1/callback` with an invalid, expired or used token marked every cluster waiting for creation, in all projects, as `ERROR`. No authentication was needed, and a normal VM resending its callback could also trigger it. Such requests now get `403` and change nothing.
+- Fixed: a temporary OpenStack failure (5xx, timeout, connection error) during reconciliation no longer turns a healthy cluster into `ERROR`. The failure stays on the operation.
+- Fixed: a working cluster that reconciliation put in `ERROR` can be reauthorized, and the next clean reconcile returns it to `ACTIVE`. This includes `ERROR` rows left by earlier versions, but not failed creation, scaling, deletion or certificate rotation.
+- Added: `can_reauthorize` in the `GET /v1/clusters/{id}/authorization` response tells whether the cluster can be reauthorized now.
+- Fixed: every server bootstrap failure is reported with a fixed message on Ubuntu and FCOS. A late network is awaited for up to 180 seconds.
+- Impact: no database migration.
 
 ## 0.4.21 — application templates and shorter node bootstrap
 
 ### 한국어
 
-- 상태: **미배포**.
+- 상태: **배포됨**(2026-12-24, DMS Lab).
 - 추가: Helm 애플리케이션 템플릿과 첫 템플릿 `github-actions`([문서](docs/application-templates.md)). worker 이미지에 Helm 3.20.2가 들어간다.
 - 변경: 필요한 명령이 이미 있으면 노드 부팅 중 APT를 건너뛴다. `curl`·`jq` 보안 업데이트는 이미지 갱신으로 해야 한다([안내](docs/k3s-node-bootstrap.md)).
 - 수정: 생성 중 삭제한 클러스터가 완료 신호 시간 초과로 `ERROR`가 되지 않는다.
-- 수정: OpenStack의 일시 장애(5xx, 시간 초과, 연결 오류)로 상태 점검이 실패해도 정상 클러스터가 `ERROR`가 되지 않는다. 실패는 operation에 남는다.
-- 수정: 상태 점검 실패로 `ERROR`가 된 정상 클러스터를 재인가할 수 있고, 다음 정상 점검에서 `ACTIVE`로 돌아온다. 이전 버전이 남긴 `ERROR`에도 적용된다. 생성·스케일·삭제·인증서 교체 실패는 제외된다.
-- 추가: `GET /v1/clusters/{id}/authorization` 응답의 `can_reauthorize`는 지금 재인가를 받을 수 있는 상태인지 알려 준다.
 - 영향: DB migration `006_application_installations`가 필요하다. 클라우드의 공인 대역은 `drover_application_egress_deny_cidrs`로 막아야 한다.
 
 ### English
 
-- Status: **not deployed**.
+- Status: **deployed** (2026-12-24, DMS Lab).
 - Added: Helm application templates and the first one, `github-actions` ([documentation](docs/application-templates.md)). The worker image contains Helm 3.20.2.
 - Changed: node bootstrap skips APT when the required commands exist. Security updates for `curl` and `jq` must come from refreshed images ([guide](docs/k3s-node-bootstrap.md)).
 - Fixed: a cluster deleted while being created no longer becomes `ERROR` when its callback times out.
-- Fixed: a temporary OpenStack failure (5xx, timeout, connection error) during reconciliation no longer turns a healthy cluster into `ERROR`. The failure stays on the operation.
-- Fixed: a working cluster that reconciliation put in `ERROR` can be reauthorized, and the next clean reconcile returns it to `ACTIVE`. This includes `ERROR` rows left by earlier versions, but not failed creation, scaling, deletion or certificate rotation.
-- Added: `can_reauthorize` in the `GET /v1/clusters/{id}/authorization` response tells whether the cluster can be reauthorized now.
 - Impact: requires database migration `006_application_installations`. Block the cloud's own public ranges with `drover_application_egress_deny_cidrs`.
 
 ## 0.4.20 — sandbox-ready cluster profile and sandbox connection
