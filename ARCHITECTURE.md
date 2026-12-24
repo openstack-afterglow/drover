@@ -339,9 +339,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "18b7716e9018a8227e9d2f6fb290a7428cae58e769440bc46dddafcec73319f7",
-  "reviewed_at": "2026-12-24T12:38:19Z",
-  "summary": "Application catalogue, migration 006, project API, attempt-fenced guest Helm reconciliation and ARC network/Secret isolation; legacy cluster creation hashing and certificate rotation are unchanged."
+  "source_sha256": "5712bbc899196514bcfba0f7b0cd4024952324ee1fe4289e3164398cbe7617cb",
+  "reviewed_at": "2026-12-24T12:48:51Z",
+  "summary": "Durable Helm application templates with a pinned GitHub Actions runner template"
 }
 ```
 <!-- architecture-review:end -->
