@@ -601,6 +601,28 @@ async def test_recover_expired_callback_operations(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_callback_timeout_leaves_a_deleted_cluster_deleted(monkeypatch):
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    op = DroverOperation(id="op-gone", project_id="proj-1", cluster_id="cluster-gone", kind="create",
+                         status="WAITING_CALLBACK", created_at=now - timedelta(minutes=40))
+    cluster = K3sCluster(id="cluster-gone", project_id="proj-1", name="gone", status="DELETED", deleted_at=now)
+    session = _TestSession(
+        store={(DroverOperation, "op-gone"): op, (K3sCluster, "cluster-gone"): cluster}
+    )
+    monkeypatch.setattr(operations, "get_session_factory", lambda: _factory(session))
+    monkeypatch.setattr(jobs, "get_session_factory", lambda: _factory(session))
+
+    assert await operations.recover_expired_callback_operations(timeout_seconds=1800) == ["op-gone"]
+
+    assert (op.status, cluster.status, cluster.status_reason) == ("CANCELLED", "DELETED", None)
+    assert op.finished_at is not None
+    assert [e.phase for e in session.events] == ["deleted_cluster_recovered"]
+    assert not [j for (mod, _), j in session.store.items() if mod == DroverJob]
+
+
+@pytest.mark.asyncio
 async def test_timeout_recovery_revocation_rolls_back_failure_and_rollback_admission(monkeypatch):
     from datetime import timedelta
 
