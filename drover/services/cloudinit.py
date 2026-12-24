@@ -37,6 +37,81 @@ _K3S_POD_ROUTE_SCRIPT = "/usr/local/sbin/afterglow-k3s-pod-route.sh"
 _K3S_POD_ROUTE_UNIT = "afterglow-k3s-pod-route.service"
 
 
+# Ubuntu cloud images provide the base shell tools (including timeout) and Python
+# for cloud-init. Only these formerly unconditional APT packages are optional.
+_ENSURE_BOOTSTRAP_PACKAGES = r"""#!/bin/bash
+set -euo pipefail
+
+missing_packages() {
+  missing=()
+  for cmd in "$@"; do
+    command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+  done
+}
+
+export DEBIAN_FRONTEND=noninteractive
+for attempt in 1 2; do
+  missing_packages "$@"
+  [ "${#missing[@]}" -gt 0 ] || exit 0
+  echo "[k3s-bootstrap] Missing commands (attempt $attempt/2): ${missing[*]}" >&2
+  if timeout -k 5s 45s apt-get -o APT::Update::Error-Mode=any update >&2; then
+    timeout -k 5s 90s apt-get -y -o DPkg::Lock::Timeout=15 install "${missing[@]}" >&2 || true
+  fi
+  missing_packages "$@"
+  [ "${#missing[@]}" -gt 0 ] || exit 0
+  if [ "$attempt" -eq 1 ]; then sleep 2; fi
+done
+
+printf '%s\n' "required bootstrap commands unavailable after APT retry: ${missing[*]}"
+exit 1
+"""
+
+# This helper is sourced by the Ubuntu and FCOS install scripts. Never run a
+# baked executable to discover its version; authenticate the exact release bytes.
+_K3S_PAYLOAD = r"""#!/bin/bash
+prepare_k3s_payload() {
+  local version="$1" arch binary archive cache checksums binary_sha archive_sha
+  local bin_dir=/usr/local/bin images_dir=/var/lib/rancher/k3s/agent/images
+  export INSTALL_K3S_SKIP_DOWNLOAD=false
+
+  [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]] || return 0
+  case "$(uname -m)" in
+    x86_64) arch=amd64; binary=k3s ;;
+    aarch64|arm64) arch=arm64; binary=k3s-arm64 ;;
+    *) return 0 ;;
+  esac
+  archive="k3s-airgap-images-${arch}.tar.zst"
+  cache="/opt/k3s-cache/${version}"
+  [ -f "${cache}/${binary}" ] && [ -f "${cache}/${archive}" ] || return 0
+
+  if ! checksums=$(curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 3 --max-time 10 \
+      "https://github.com/k3s-io/k3s/releases/download/${version}/sha256sum-${arch}.txt"); then
+    echo "[k3s-bootstrap] No upstream cache checksums; using normal installer download" >&2
+    return 0
+  fi
+  binary_sha=$(awk -v asset="$binary" '$2 == asset || $2 == "*" asset {print $1}' <<< "$checksums")
+  archive_sha=$(awk -v asset="$archive" '$2 == asset || $2 == "*" asset {print $1}' <<< "$checksums")
+  if ! [[ "$binary_sha" =~ ^[a-fA-F0-9]{64}$ && "$archive_sha" =~ ^[a-fA-F0-9]{64}$ ]] || \
+     ! (cd "$cache" && printf '%s  %s\n' "$binary_sha" "$binary" "$archive_sha" "$archive" | sha256sum -c - >/dev/null); then
+    echo "[k3s-bootstrap] Cached payload checksum mismatch; using normal installer download" >&2
+    return 0
+  fi
+
+  # Match the upstream installer's writable path selection on immutable guests.
+  if [ ! -w "$bin_dir" ] && [ -d /opt/bin ]; then bin_dir=/opt/bin; fi
+  # Do not run the installer on a partially staged cache hit. The temporary
+  # image name is not a supported K3s archive extension.
+  install -d "$images_dir" && \
+    install -m 0644 "${cache}/${archive}" "${images_dir}/${archive}.tmp" && \
+    mv -f "${images_dir}/${archive}.tmp" "${images_dir}/${archive}" && \
+    install -m 0755 "${cache}/${binary}" "${bin_dir}/k3s" || return 1
+  export INSTALL_K3S_BIN_DIR="$bin_dir"
+  export INSTALL_K3S_SKIP_DOWNLOAD=binary
+  echo "[k3s-bootstrap] Using verified cached k3s payload for ${version} (${arch})" >&2
+}
+"""
+
+
 class UserdataResult(NamedTuple):
     """cloud-init 또는 Ignition userdata 렌더링 결과."""
 
@@ -437,6 +512,14 @@ def _fcos_nic_rule() -> str:
 """
 
 
+def _ubuntu_bootstrap_files(k3s_unit: str) -> list[dict]:
+    return [
+        *_k3s_pod_route_files(k3s_unit, OS_TYPE_UBUNTU),
+        {"path": "/opt/k3s/k3s-payload.sh", "permissions": "0640", "content": _K3S_PAYLOAD},
+        {"path": "/opt/k3s/ensure-packages.sh", "permissions": "0750", "content": _ENSURE_BOOTSTRAP_PACKAGES},
+    ]
+
+
 def _ignition_file(path: str, content: str, mode: int = 0o644) -> dict:
     """Ignition storage.files 항목 생성 (gzip 압축으로 user_data 크기 절감)."""
     compressed = gzip.compress(content.encode())
@@ -512,6 +595,8 @@ if ! /bin/bash /opt/k3s/pin-primary-network.sh; then
 fi
 . /etc/rancher/k3s/afterglow-primary-network.env
 SERVER_IP="${{AFTERGLOW_K3S_NODE_IP}}"
+. /opt/k3s/k3s-payload.sh
+prepare_k3s_payload {shlex.quote(k3s_version)}
 curl -sfL https://get.k3s.io | \
   INSTALL_K3S_VERSION={shlex.quote(k3s_version)} \
   INSTALL_K3S_SKIP_SELINUX_RPM=true \
@@ -560,6 +645,7 @@ WantedBy=multi-user.target
 
     files.extend(
         [
+            _ignition_file("/opt/k3s/k3s-payload.sh", _K3S_PAYLOAD, mode=0o640),
             _ignition_file("/opt/k3s/pin-primary-network.sh", pin_script, mode=0o750),
             _ignition_file("/usr/local/sbin/afterglow-nic-up.sh", _build_fcos_nic_script(), mode=0o750),
             _ignition_file(
@@ -634,6 +720,7 @@ WantedBy=multi-user.target
     files: list[dict] = [
         _ignition_file("/opt/k3s/pin-primary-network.sh", pin_script, mode=0o750),
         _ignition_file("/opt/k3s/agent-join.sh", join_sh, mode=0o750),
+        _ignition_file("/opt/k3s/k3s-payload.sh", _K3S_PAYLOAD, mode=0o640),
         _ignition_file("/usr/local/sbin/afterglow-nic-up.sh", _build_fcos_nic_script(), mode=0o750),
         _ignition_file(
             "/etc/systemd/system/afterglow-nic-up@.service",
@@ -755,7 +842,7 @@ def generate_server_userdata(
         cluster_init=cluster_init,
         join_url=join_url or "",
         ha_node_token=ha_node_token or "",
-        pod_route_files=_k3s_pod_route_files("k3s.service", OS_TYPE_UBUNTU),
+        bootstrap_files=_ubuntu_bootstrap_files("k3s.service"),
     )
     yaml_str = _jinja.get_template("k3s_server.yaml.j2").render(**template_vars)
     verify_no_service_password(yaml_str)
@@ -823,7 +910,7 @@ def generate_agent_userdata(
         ssh_public_key=ssh_public_key or "",
         extra_agent_args=agent_args,
         gpu_bootstrap=gpu_bootstrap,
-        pod_route_files=_k3s_pod_route_files("k3s-agent.service", OS_TYPE_UBUNTU),
+        bootstrap_files=_ubuntu_bootstrap_files("k3s-agent.service"),
     )
     yaml_str = _jinja.get_template("k3s_agent.yaml.j2").render(**template_vars)
     verify_no_service_password(yaml_str)

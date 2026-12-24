@@ -98,6 +98,10 @@ graph LR
 
 ## Runtime flows
 
+### K3s guest bootstrap
+
+[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. No network pinning, callback trust, API/schema, or worker readiness transition changes. See the [operator guide](docs/k3s-node-bootstrap.md) and [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py).
+
 ### Cluster create → callback → ACTIVE
 
 1. `POST /v1/clusters/async`가 request hash와 선택적 `(project_id, Idempotency-Key)`를 확인한다. 정책·템플릿을 resolve하고 cluster를 기록한 뒤 caller token으로 operation trust와 generation 1의 restricted control/필요한 guest credentials를 만든다. credential generation과 trust/operation/create job을 durable transaction으로 연결한다. 미커밋 credential/trust는 caller token으로 회수 시도한다.
@@ -335,9 +339,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "06e2a31db36dfe371c41620f07bb2f629083d070cfaefbfe2d7318a365ac229e",
-  "reviewed_at": "2026-12-22T11:11:20Z",
-  "summary": "Gate on-demand health probes and cache writes with project write policy; keep reduced tokens inventory-only and preserve current-role human sessions. No deployment or architecture change."
+  "source_sha256": "da83f46fd0afc0ab96eb9412a82d11446e863a696003be30b369080306894287",
+  "reviewed_at": "2026-12-24T12:20:09Z",
+  "summary": "Ubuntu command preflight, upstream-verified K3s guest cache on Ubuntu and FCOS, and server callback polling; guest bootstrap only, no API, schema, network pinning, callback auth or readiness contract changes."
 }
 ```
 <!-- architecture-review:end -->
