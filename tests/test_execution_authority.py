@@ -486,7 +486,7 @@ async def test_reauthorization_activates_only_after_complete_guest_rollout(monke
         return_value=authenticated,
     )
     monkeypatch.setattr(cluster_authority, "_authenticate_sync", authenticate)
-    monkeypatch.setattr("drover.services.store.get_cluster", AsyncMock(return_value={"status": "ACTIVE"}))
+    monkeypatch.setattr(cluster_authority, "_require_reauthorizable", AsyncMock())
     monkeypatch.setattr(cluster_authority, "_guest_plugins", AsyncMock(return_value=["occm"]))
     rollout = AsyncMock(side_effect=RuntimeError("partial rollout") if failure == "rollout" else None)
     activate = AsyncMock()

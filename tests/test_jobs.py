@@ -216,7 +216,7 @@ async def test_process_failure_is_requeued_with_claimed_attempt(monkeypatch):
     monkeypatch.setattr(jobs, "_retry_or_fail", retry)
 
     assert await jobs.process_one_job() is True
-    retry.assert_awaited_once_with("job-1", attempt=2, error="capacity unavailable")
+    retry.assert_awaited_once_with("job-1", attempt=2, error="capacity unavailable", inconclusive=False)
 
 
 

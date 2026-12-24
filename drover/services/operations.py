@@ -315,6 +315,54 @@ async def get_latest_create_operation(project_id: str, cluster_id: str) -> Drove
         return (await session.execute(stmt)).scalar_one_or_none()
 
 
+RECONCILIATION_REASON_PREFIX = "Reconciliation failed:"
+# Failed operations of these kinds put the cluster itself in ERROR. nodegroup_reconcile, reauthorize and
+# application_template failures never do, so they say nothing about where a cluster ERROR came from.
+_CLUSTER_ERROR_KINDS = ("create", "scale", "delete", "rotate_certificates")
+
+
+async def reconciliation_owns_error(session: AsyncSession, cluster: K3sCluster) -> bool:
+    """Whether recorded operations prove that a working cluster is in ERROR only because of reconciliation.
+
+    The latest create must have succeeded and the latest operation of every other kind that can fail the
+    cluster must not be failed or unfinished. The current reason must also belong to a recorded reconcile:
+    either the reconciler's own finding, or (rows written before 0.4.21) the exact error that
+    the failed reconcile operation stored in the same transaction. Missing history is not proof.
+    """
+    if cluster.status != "ERROR" or cluster.deleted_at is not None:
+        return False
+    scope = (DroverOperation.project_id == cluster.project_id, DroverOperation.cluster_id == cluster.id)
+    latest: dict[str, str] = {}
+    for kind, status in (await session.execute(
+        select(DroverOperation.kind, DroverOperation.status)
+        .where(*scope, DroverOperation.kind.in_(_CLUSTER_ERROR_KINDS))
+        .order_by(DroverOperation.created_at.desc(), DroverOperation.id.desc())
+    )).all():
+        latest.setdefault(kind, status)
+    if latest.get("create") != "SUCCEEDED" or any(status != "SUCCEEDED" for status in latest.values()):
+        return False
+    reason = cluster.status_reason or ""
+    if not reason:
+        return False
+    evidence = select(DroverOperation.id).where(*scope, DroverOperation.kind == "reconcile")
+    if not reason.startswith(RECONCILIATION_REASON_PREFIX):
+        evidence = evidence.where(DroverOperation.status == "FAILED", DroverOperation.error == reason)
+    return await session.scalar(evidence.limit(1)) is not None
+
+
+async def cluster_error_is_reconciliation_owned(project_id: str, cluster_id: str) -> bool:
+    """Read the current row and apply :func:`reconciliation_owns_error`."""
+    factory = get_session_factory()
+    if factory is None:
+        return False
+    async with factory() as session:
+        cluster = await session.get(K3sCluster, cluster_id)
+        return (
+            cluster is not None and cluster.project_id == project_id
+            and await reconciliation_owns_error(session, cluster)
+        )
+
+
 async def recover_deleted_cluster_operations(
     *, project_id: str | None = None, operation_id: str | None = None, batch_size: int = 100,
 ) -> list[str]:

@@ -11,6 +11,7 @@ import openstack.connection
 from openstack.exceptions import NotFoundException, ResourceNotFound
 
 from drover.services import cluster_authority, execution, inventory, keystone, operations, store
+from drover.services.errors import is_transient_provider_failure
 from drover.services.worker_ownership import checkpoint, run_sync
 
 _logger = logging.getLogger("drover.reconciliation")
@@ -118,6 +119,9 @@ async def _observe_agent_join(
 def _is_not_found(exc: Exception) -> bool:
     if isinstance(exc, (ResourceNotFound, NotFoundException)):
         return True
+    if is_transient_provider_failure(exc):
+        # A request ID or proxy page of a 5xx may contain "404"/"not found"; that is not a missing resource.
+        return False
     err_msg = str(exc).lower()
     return "404" in err_msg or "not found" in err_msg
 
@@ -593,7 +597,7 @@ async def reconcile_cluster(
             "resource_type": "app_credential",
             "resource_id": credential["app_credential_id"],
             "name": f"{credential['purpose'].title()} credential g{credential['generation']}",
-            # A deleted credential means lost authority, repaired by reauthorization (ACTIVE-only), not cluster ERROR.
+            # A deleted credential means lost authority, repaired by reauthorization, not cluster ERROR.
             "is_required": False,
             "metadata": None,
         }
@@ -725,9 +729,10 @@ async def reconcile_cluster(
             reasons = [m["reason"] for m in missing_resources if m.get("is_required", True)]
             reasons.extend(m["reason"] for m in state_mismatches)
             status_reason = f"Reconciliation failed: {'; '.join(reasons)}"
-        elif (
-            cluster_dict.get("status") == "ERROR"
-            and (cluster_dict.get("status_reason") or "").startswith("Reconciliation failed:")
+        elif cluster_dict.get("status") == "ERROR" and (
+            (cluster_dict.get("status_reason") or "").startswith(operations.RECONCILIATION_REASON_PREFIX)
+            # Rows written before 0.4.21 carry the raw job error; recorded operations decide those.
+            or await operations.cluster_error_is_reconciliation_owned(project_id, cluster_id)
         ):
             new_status = "ACTIVE"
             # The store only writes non-None reasons; explicitly clear the resolved error.

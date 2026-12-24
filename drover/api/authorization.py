@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from drover.api.delegated import issue_credentials
@@ -24,6 +23,7 @@ from drover.services import store as k3s_store
 
 router = APIRouter()
 _logger = logging.getLogger(__name__)
+_NOT_REAUTHORIZABLE = "Only ACTIVE clusters, or working clusters whose ERROR came from reconciliation, can be reauthorized"
 
 
 async def _project_cluster(project_id: str, cluster_id: str) -> dict:
@@ -39,7 +39,8 @@ async def get_cluster_authorization(cluster_id: str, token_info: dict = Depends(
     project_id = token_info["project_id"]
     authorize("drover:clusters:get", {"project_id": project_id}, token_info)
     await _project_cluster(project_id, cluster_id)
-    return await cluster_authority.authority_status(cluster_id)
+    status = await cluster_authority.authority_status(cluster_id)
+    return {**status, "can_reauthorize": await cluster_authority.can_reauthorize(project_id, cluster_id)}
 
 
 @router.post("/{cluster_id}/authorization", status_code=202, response_model=ClusterReauthorizationResponse)
@@ -58,8 +59,8 @@ async def reauthorize_cluster(
         cluster = await session.get(K3sCluster, cluster_id)
         if cluster is None or cluster.project_id != project_id or cluster.deleted_at is not None:
             raise HTTPException(status_code=404, detail="클러스터를 찾을 수 없습니다")
-        if cluster.status != "ACTIVE":
-            raise HTTPException(status_code=409, detail="Only ACTIVE clusters can be reauthorized")
+        if not await cluster_authority.reauthorization_allowed(session, cluster):
+            raise HTTPException(status_code=409, detail=_NOT_REAUTHORIZABLE)
         generation, purposes, guest_plugins = await cluster_authority.plan_reauthorization(session, cluster)
 
     issued = await issue_credentials(
@@ -68,16 +69,9 @@ async def reauthorize_cluster(
     try:
         async with factory() as session, session.begin():
             cluster = await session.get(K3sCluster, cluster_id, with_for_update=True)
-            if cluster is None or cluster.deleted_at is not None or cluster.status != "ACTIVE":
-                raise HTTPException(status_code=409, detail="Only ACTIVE clusters can be reauthorized")
-            busy = await session.scalar(
-                select(DroverJob.id).where(
-                    DroverJob.cluster_id == cluster_id,
-                    DroverJob.status.in_(["queued", "running"]),
-                    DroverJob.kind != "reconcile",
-                ).limit(1)
-            )
-            if busy:
+            if not await cluster_authority.reauthorization_allowed(session, cluster):
+                raise HTTPException(status_code=409, detail=_NOT_REAUTHORIZABLE)
+            if await cluster_authority.mutation_in_progress(session, cluster_id):
                 raise HTTPException(status_code=409, detail="Another cluster mutation is in progress")
             job_id = await _jobs.enqueue_job(
                 cluster_id=cluster_id,
