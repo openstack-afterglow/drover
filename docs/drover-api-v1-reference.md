@@ -555,6 +555,7 @@ Policy `drover:admin` (시스템 관리자 전용) 인증이 요구되는 관리
 - **보안 제한**:
   - Kolla Reverse Proxy 및 API 백엔드 레벨에서 `drover_callback_allowed_cidrs` (CIDR 허용목록) 외부의 소스 IP 요청을 즉시 거부 (403 Forbidden).
   - 30분 만료 또는 1회 콜백 성공 후 Redis 토큰 즉시 삭제(`GETDEL`).
+  - 유효한 토큰은 발급된 클러스터만 변경합니다. 알 수 없거나 만료·사용된 토큰은 `403`으로 거부하고 어떤 상태도 바꾸지 않습니다. 이미 수락된 콜백을 다시 보내도 결과는 그대로입니다. 거부 로그는 프로세스당 60초에 한 줄이며 토큰을 남기지 않습니다. 콜백을 받지 못한 생성은 30분 뒤 시간 초과로 처리됩니다.
   - callback은 create operation의 active delegation을 후속 HA/agent job과 HA Octavia connection에 연결하며 새 authority를 부여하지 않습니다. delegation 없는/revoked/만료된 worker mutation은 terminal입니다. HA callback의 LB-member 예외는 현재 warning으로 기록하고 join-count/후속 enqueue를 계속할 수 있으므로 callback HTTP/operation을 즉시 실패 처리한다고 보장하지 않습니다; 다른 identity connection으로 우회하지 않습니다.
 - **요청 바디 (`K3sCallbackRequest`)**:
   ```json

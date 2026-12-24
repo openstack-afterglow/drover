@@ -47,7 +47,7 @@ The isolated 0.4.17 candidate starts at published0.4.16/current remote dev `bb15
 | Native `/v1` API와 Keystone 프로젝트 격리 | implemented | source-reviewed, test-defined | Magnum wire 호환 API가 아니다 | `drover/main.py:127-143`, `drover/auth.py`, `tests/test_auth.py`, `tests/test_openapi_contract.py` |
 | 내구성 cluster create와 operation ID | implemented | source-reviewed, test-defined | 외부 operation ID/idempotency 계약은 create API에만 있다 | `drover/api/clusters.py:create_k3s_cluster_async`, `drover/services/jobs.py:enqueue_job`, `tests/test_durable_create.py` |
 | lease worker와 retry/attempt fence | implemented | source-reviewed, test-defined | mutation accepted/unknown 이후 자동 replay 금지; 원격 완료/rollback exactly-once 보장은 아니다 | `drover/services/jobs.py:_claim_one`, `process_one_job`, `tests/test_jobs.py` |
-| cloud-init callback 및 HA/agent handoff | implemented | source-reviewed, test-defined | callback 만료/실패는 cluster를 `ERROR`로 만들며 callback token은 Redis 일회성이다 | `drover/api/callback.py:k3s_callback`, `drover/services/provisioner.py`, `tests/test_k3s_callback.py` |
+| cloud-init callback 및 HA/agent handoff | implemented | source-reviewed, test-defined | 실패 보고나 30분 시간 초과는 해당 cluster만 `ERROR`로 만든다. callback token은 Redis 일회성이며, 무효·만료·사용된 token은 `403`으로 거부하고 상태를 바꾸지 않는다 | `drover/api/callback.py:k3s_callback`, `drover/services/provisioner.py`, `tests/test_k3s_callback.py` |
 | nodegroup·Stampede autoscale | implemented | 0.4.10–12 native CPU0→2→0·GPU0→1 실제 CUDA/allocatable1/SUCCEEDED, nullable durable replay200·baseline UID 유지 | 600초 idle·300초 cooldown·pending/drain/min/max guard 유지. 실제 GPU 자연축소는 VM404 뒤 Cinder `error_deleting` boot volume(`rbd.Timeout` 시간대 상관)으로 FAILED; owner 결정에 따라 force/reset 없이 volume·tracking·fixture 보존([receipt](docs/release-0.4.0.md#native-gpu-natural-scale-in-and-final-cleanup-boundary)) | `drover/services/autoscale.py`, `drover/services/stampede.py`, `drover/services/gpu.py`, `drover/services/kube.py`, `drover/services/cinder.py`, `tests/test_k3s_stampede.py`, `docs/release-0.4.0.md` |
 | OpenStack drift reconciliation | implemented | source-reviewed, test-defined | orphan은 보고만 하고 자동 삭제하지 않는다 | `drover/services/reconciliation.py:reconcile_cluster`, `tests/test_reconciliation.py` |
 | Requester trust / cluster resource authority / GPU admission | implemented | 0.4.10/11 actual caller-admitted create/cleanup, all-plugin native guest proof·configured GPU admission; local suite/SDK/MariaDB ledger | 전체 guest credential rotation/reauthorization matrix의 재실행 아님; legacy 재인가 필요; trust DELETE 장애/sweep·expiry 경계는 유지 | `drover/services/execution.py`, `delegation.py`, `cluster_authority.py`, `guest_rollout.py`, `afterglow.py`, `autoscale.py`, `tests/test_execution_authority.py`, `tests/test_native_trust_loopback.py`, `docs/release-0.4.0.md` |
@@ -104,7 +104,7 @@ graph LR
 
 ### K3s guest bootstrap
 
-[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. No network pinning, callback trust, API/schema, or worker readiness transition changes. See the [operator guide](docs/k3s-node-bootstrap.md) and [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py).
+[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. All server bootstrap failure paths share one reporter (`_build_bootstrap_failure_reporter`): fixed error texts, JSON encoded at render time, and about 5 min of retries limited to requests that cannot have been processed, because `k3s_callback` consumes the token first and a reused token makes `fail_waiting_callback_operations` fail every waiting operation. The network pin waits up to 180 s for metadata without relaxed validation. Callback trust, API/schema and worker readiness transitions are unchanged. See the [operator guide](docs/k3s-node-bootstrap.md), [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py) and [`test_k3s_bootstrap_failure.py`](tests/test_k3s_bootstrap_failure.py).
 
 ### Cluster create → callback → ACTIVE
 
@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "ebbcd018733af1893174b0b8de16e62bf571e52ad493cf651ce5c7b270b44507",
-  "reviewed_at": "2026-12-24T18:46:10Z",
-  "summary": "Application templates: add argo-cd, ray, slurm and kubeflow-trainer manifests with digest-pinned charts, application-level health probes and ordered custom-resource cleanup. github-actions manifest unchanged. No schema, migration, dependency or deployment change."
+  "source_sha256": "5030849b4ce25970ea83e862a90fad39174b0c3ee0ab64f4c4be8518fc3b56ed",
+  "reviewed_at": "2026-12-24T21:40:49Z",
+  "summary": "Argo CD, Ray, Slurm and Kubeflow Trainer templates merged with 0.4.22"
 }
 ```
 <!-- architecture-review:end -->

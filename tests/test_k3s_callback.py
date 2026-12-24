@@ -299,11 +299,9 @@ def test_callback_script_contains_restart_check():
 
 
 def test_callback_script_sends_failure_on_restart_loop():
-    """재시작 루프 감지 시 success=false 콜백을 전송하는 curl 명령이 있어야 한다."""
+    """재시작 루프 감지 시 공용 실패 리포터를 호출해야 한다(전송 내용은 test_k3s_bootstrap_failure.py)."""
     script = _render_callback_script()
-    assert "restart loop detected" in script
-    # YAML 이스케이프: \"success\" → \\"success\\" 로 렌더링됨
-    assert "success" in script and "false" in script
+    assert "report_failure restart_loop" in script
 
 
 def test_callback_script_uses_systemctl_show():
@@ -317,7 +315,8 @@ def test_callback_script_exits_on_restart_loop():
     """재시작 루프 감지 시 exit 1로 종료해야 한다."""
     script = _render_callback_script()
     # restart loop 감지 이후 exit 1 패턴
-    loop_pos = script.find("restart loop detected")
+    loop_pos = script.find("report_failure restart_loop")
+    assert loop_pos != -1
     exit_pos = script.find("exit 1", loop_pos)
     assert exit_pos != -1, "restart loop 감지 후 exit 1이 있어야 한다"
 @pytest.mark.asyncio
@@ -425,36 +424,6 @@ async def test_callback_allowed_cidr_succeeds_and_consumes_token():
         assert resp.status_code == 200
         mock_db.consume_callback_token.assert_called_once_with("valid-token-12345")
         mock_jobs.enqueue_job.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_callback_invalid_expired_reused_token_fails_waiting_operation():
-    """Expired/invalid/reused token fails waiting operation and enqueues no job."""
-    with (
-        patch("drover.api.callback.k3s_cluster") as mock_db,
-        patch("drover.api.callback.operations") as mock_ops,
-        patch("drover.api.callback._jobs_svc") as mock_jobs,
-    ):
-        mock_db.consume_ha_callback_token = AsyncMock(return_value=None)
-        mock_db.consume_callback_token = AsyncMock(return_value=None)
-        mock_ops.fail_waiting_callback_operations = AsyncMock(return_value=["op-123"])
-
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            resp = await ac.post(
-                "/v1/callback",
-                json={
-                    "token": "reused-or-expired-token",
-                    "success": True,
-                },
-                headers={"X-Openstack-Request-Id": "req-callback-test-123"},
-            )
-
-        assert resp.status_code == 403
-        mock_ops.fail_waiting_callback_operations.assert_called_once()
-        call_kwargs = mock_ops.fail_waiting_callback_operations.call_args.kwargs
-        assert call_kwargs["request_id"] == "req-callback-test-123"
-        assert "source_ip" in call_kwargs
-        mock_jobs.enqueue_job.assert_not_called()
 
 
 @pytest.mark.asyncio

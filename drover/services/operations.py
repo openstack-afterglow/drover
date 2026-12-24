@@ -326,7 +326,7 @@ async def reconciliation_owns_error(session: AsyncSession, cluster: K3sCluster) 
 
     The latest create must have succeeded and the latest operation of every other kind that can fail the
     cluster must not be failed or unfinished. The current reason must also belong to a recorded reconcile:
-    either the reconciler's own finding, or (rows written before 0.4.21) the exact error that
+    either the reconciler's own finding, or (rows written before 0.4.22) the exact error that
     the failed reconcile operation stored in the same transaction. Missing history is not proof.
     """
     if cluster.status != "ERROR" or cluster.deleted_at is not None:
@@ -549,46 +549,3 @@ async def recover_expired_callback_operations(timeout_seconds: int = 1800) -> li
 
 
     return recovered_op_ids
-async def fail_waiting_callback_operations(
-    reason: str = "Invalid, expired, or reused callback token",
-    request_id: str = "",
-    source_ip: str = "",
-) -> list[str]:
-    """Scan for any still-waiting (WAITING_CALLBACK) operations, set them FAILED, append callback_failed event, and mark cluster ERROR without queuing jobs."""
-    factory = get_session_factory()
-    if factory is None:
-        return []
-
-    failed_op_ids: list[str] = []
-    async with factory() as session, session.begin():
-        stmt = (
-            select(DroverOperation)
-            .where(DroverOperation.status == "WAITING_CALLBACK")
-            .with_for_update()
-        )
-        res = await session.execute(stmt)
-        waiting_ops = list(res.scalars().all())
-
-        for op in waiting_ops:
-            now = _now()
-            op.status = "FAILED"
-            op.error = reason
-            op.finished_at = now
-
-            await _append_event_impl(
-                session,
-                op.id,
-                phase="callback_failed",
-                message=reason,
-                payload_json={"request_id": request_id, "source_ip": source_ip, "reason": reason},
-            )
-
-            cluster = await session.get(K3sCluster, op.cluster_id, with_for_update=True)
-            if cluster is not None and cluster.project_id == op.project_id:
-                cluster.status = "ERROR"
-                cluster.status_reason = reason
-                cluster.updated_at = now
-
-            failed_op_ids.append(op.id)
-
-    return failed_op_ids
