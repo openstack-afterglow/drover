@@ -335,9 +335,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "06e2a31db36dfe371c41620f07bb2f629083d070cfaefbfe2d7318a365ac229e",
-  "reviewed_at": "2026-12-22T11:11:20Z",
-  "summary": "Gate on-demand health probes and cache writes with project write policy; keep reduced tokens inventory-only and preserve current-role human sessions. No deployment or architecture change."
+  "source_sha256": "ce9210565caa3a6e3a3df0197ac06d17650bcf67b9bba00772b9516ab6f09a08",
+  "reviewed_at": "2026-12-24T12:02:31Z",
+  "summary": "Callback timeout no longer reopens a cluster deleted while waiting"
 }
 ```
 <!-- architecture-review:end -->
