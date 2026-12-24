@@ -14,7 +14,7 @@ Drover는 OpenStack 프로젝트 단위로 K3s 클러스터와 노드그룹의 �
 
 ### Application templates
 
-[Application templates](docs/application-templates.md) are separate from administrator cluster defaults. `drover/api/applications.py` and the optional create admission in `drover/api/clusters.py` record installation intent and a durable `application_template` operation/job. [Migration 006](drover/migrations/006_application_installations.sql) adds fenced installation status, sealed inputs, and an operation kind. `drover/services/jobs.py` gates access on `ACTIVE` and only allows automatic mutation replay for the application path because `drover/services/application_worker.py` and `application_helm.py` reconcile actual Kubernetes objects and Helm release state. SQL commits final installation and operation state together. The worker image pins Helm; the source catalogue in `drover/templates/applications/` pins OCI artifacts. The ARC runner and controller namespaces have explicit k3s-enforced egress policies; worker-only Secret writes and guest RBAC remain distinct. No certificate rotation or cluster-default template behavior changes.
+[Application templates](docs/application-templates.md) are separate from administrator cluster defaults. `drover/api/applications.py` and the optional create admission in `drover/api/clusters.py` record installation intent and a durable `application_template` operation/job. [Migration 006](drover/migrations/006_application_installations.sql) adds fenced installation status, sealed inputs, and an operation kind. `drover/services/jobs.py` gates access on `ACTIVE` and only allows automatic mutation replay for the application path because `drover/services/application_worker.py` and `application_helm.py` reconcile actual Kubernetes objects and Helm release state. SQL commits final installation and operation state together. The worker image pins Helm; the source catalogue in `drover/templates/applications/` pins OCI artifacts by digest, or HTTPS chart archives by SHA-256 that `application_helm.py` verifies before Helm reads them. Manifests declare health probes and custom-resource cleanup, which `application_worker.py` interprets; preparation for `github-actions` (egress policies, App Secret) stays in worker code. For `argo-cd`, `ray`, `slurm` and `kubeflow-trainer`, removal first refuses if user data or resources outside the installation exist. Only `DELETE …?delete_data=true`, carried in the durable job payload, permits deleting user data. Custom resources are deleted before their operators without touching finalizers. The ARC runner and controller namespaces have explicit k3s-enforced egress policies; worker-only Secret writes and guest RBAC remain distinct. No certificate rotation or cluster-default template behavior changes.
 
 ### Durable tenant delete SSE 0.4.19
 
@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "6024c96a8c10827c0f821405920e592641823c2b6f785527a8a6a8b46e66a8c5",
-  "reviewed_at": "2026-12-24T19:56:06Z",
-  "summary": "Release 0.4.22; version and changelog only"
+  "source_sha256": "5030849b4ce25970ea83e862a90fad39174b0c3ee0ab64f4c4be8518fc3b56ed",
+  "reviewed_at": "2026-12-24T21:40:49Z",
+  "summary": "Argo CD, Ray, Slurm and Kubeflow Trainer templates merged with 0.4.22"
 }
 ```
 <!-- architecture-review:end -->

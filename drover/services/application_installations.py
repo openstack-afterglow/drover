@@ -7,17 +7,20 @@ from sqlalchemy import select
 
 from drover.crypto import encrypt_application_inputs
 from drover.db import get_session_factory
-from drover.models.orm import ApplicationInstallation
+from drover.models.orm import ApplicationInstallation, DroverJob
 from drover.services import execution_safety, operations
 from drover.services.application_catalogue import canonical_inputs, input_hash
 
 JOB_KIND = "application_template"
 BUSY = frozenset({"PENDING", "INSTALLING", "VERIFYING", "REMOVING"})
 PROVISIONING_STATES = ("CREATING", "PROVISIONING")
+REFUSED_REMOVAL = frozenset({"application_data_present", "application_external_custom_resources"})
 SAFE_ERRORS = frozenset({
-    "application_execution_cancelled", "application_execution_failed", "application_health_timeout",
+    "application_data_present", "application_execution_cancelled", "application_execution_failed",
+    "application_external_custom_resources", "application_health_timeout",
     "application_job_mismatch", "application_minimum_capacity", "application_removal_timeout",
-    "application_version_unavailable", "chart_identity_mismatch", "cluster_not_active",
+    "application_version_unavailable", "chart_checksum_mismatch",
+    "chart_download_failed", "chart_identity_mismatch", "cluster_not_active",
     "helm_command_failed", "helm_release_conflict", "helm_release_not_deployed", "helm_release_not_removed",
     "kubeconfig_unavailable", "kubernetes_api_endpoints_missing", "kubernetes_request_failed",
     "namespace_conflict", "namespace_terminating", "unsupported_application_probe", "unsupported_application_template",
@@ -31,7 +34,7 @@ async def find_installation(session, cluster_id, template_id):
     ))
 
 
-async def queue(session, cluster_id, project_id, row, action, *, request_id=None):
+async def queue(session, cluster_id, project_id, row, action, *, request_id=None, delete_data=False):
     from drover.services.jobs import enqueue_job
 
     now = datetime.now(UTC)
@@ -46,16 +49,26 @@ async def queue(session, cluster_id, project_id, row, action, *, request_id=None
     )
     row.operation_id = op.id
     await enqueue_job(
-        cluster_id, project_id, JOB_KIND, {"installation_id": row.id},
+        cluster_id, project_id, JOB_KIND, {"installation_id": row.id} | ({"delete_data": True} if delete_data else {}),
         operation_id=op.id, request_id=request_id, session=session,
     )
     return row
+
+
+async def removal_deletes_data(session, row):
+    """Whether the caller confirmed data deletion for the installation's latest job."""
+    payload = await session.scalar(select(DroverJob.payload_json).where(DroverJob.operation_id == row.operation_id))
+    return row.action == "remove" and bool((payload or {}).get("delete_data"))
 
 
 async def admit_install(session, cluster_id, project_id, template, inputs, *, request_id=None):
     """Call with the cluster row locked (or in the initial creation transaction)."""
     digest = input_hash(inputs)
     row = await find_installation(session, cluster_id, template["id"])
+    if (row is not None and row.input_hash == digest and row.template_version == template["version"]
+            and row.state == "FAILED" and row.error_code in REFUSED_REMOVAL):
+        # The refused removal changed nothing, so the same install only has to be verified again.
+        return await queue(session, cluster_id, project_id, row, "install", request_id=request_id)
     if row is not None and row.state != "REMOVED":
         return row if row.input_hash == digest and row.action == "install" else None
     if row is None:

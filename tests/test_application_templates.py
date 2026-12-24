@@ -219,6 +219,38 @@ async def test_provisioning_gate_lease_reclaim_progress_and_remove(db, api, monk
         assert (await session.get(DroverOperation, retry.json()["operation_id"])).status == "SUCCEEDED"
 
 
+async def test_data_deletion_must_be_explicit_and_survives_retry(db, api, monkeypatch):
+    client, _ = api
+    path, body = "/v1/clusters/one/applications/argo-cd", {"inputs": {}}
+    executed = AsyncMock()
+    monkeypatch.setattr(worker, "execute", executed)
+
+    async def run(error=None):
+        job = await jobs._claim_one()
+        await jobs._dispatch_job(installs.JOB_KIND, job[-1], "one", "project", job[-1]["_operation_id"])
+        if error:
+            assert await jobs._retry_or_fail(job[0], attempt=1, error=error, terminal=True)
+        return executed.await_args.kwargs["delete_data"]
+
+    assert (await client.post(path, json=body)).status_code == 202
+    assert await run("application_health_timeout") is False
+    assert (await client.delete(path)).status_code == 202
+    assert await run("application_data_present") is False
+    refused = (await client.get(path)).json()
+    assert (refused["state"], refused["error_code"]) == ("FAILED", "application_data_present")
+
+    # The same install request returns a refused removal to the installed state.
+    assert (await client.post(path, json={"inputs": {"server_replicas": 2}})).status_code == 409
+    assert (await client.post(path, json=body)).json()["action"] == "install"
+    await run("application_health_timeout")
+
+    assert (await client.delete(path, params={"delete_data": "true"})).status_code == 202
+    assert await run("application_removal_timeout") is True
+    assert (await client.post(path, json=body)).status_code == 409
+    assert (await client.post(path + "/retry")).json()["action"] == "remove"
+    assert await run() is True
+
+
 @pytest.fixture
 def fake_helm(tmp_path):
     binary = tmp_path / "fake-helm"
