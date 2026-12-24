@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "8b4e2f3cd13b3d043d1c281341c8d702fb638c5ab777cbfd21ac4264f81b0d58",
-  "reviewed_at": "2026-12-24T19:28:36Z",
-  "summary": "A rejected callback token changes no state; bootstrap failure reporting merged"
+  "source_sha256": "6024c96a8c10827c0f821405920e592641823c2b6f785527a8a6a8b46e66a8c5",
+  "reviewed_at": "2026-12-24T19:56:06Z",
+  "summary": "Release 0.4.22; version and changelog only"
 }
 ```
 <!-- architecture-review:end -->
