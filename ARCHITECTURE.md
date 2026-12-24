@@ -47,7 +47,7 @@ The isolated 0.4.17 candidate starts at published0.4.16/current remote dev `bb15
 | Native `/v1` API와 Keystone 프로젝트 격리 | implemented | source-reviewed, test-defined | Magnum wire 호환 API가 아니다 | `drover/main.py:127-143`, `drover/auth.py`, `tests/test_auth.py`, `tests/test_openapi_contract.py` |
 | 내구성 cluster create와 operation ID | implemented | source-reviewed, test-defined | 외부 operation ID/idempotency 계약은 create API에만 있다 | `drover/api/clusters.py:create_k3s_cluster_async`, `drover/services/jobs.py:enqueue_job`, `tests/test_durable_create.py` |
 | lease worker와 retry/attempt fence | implemented | source-reviewed, test-defined | mutation accepted/unknown 이후 자동 replay 금지; 원격 완료/rollback exactly-once 보장은 아니다 | `drover/services/jobs.py:_claim_one`, `process_one_job`, `tests/test_jobs.py` |
-| cloud-init callback 및 HA/agent handoff | implemented | source-reviewed, test-defined | callback 만료/실패는 cluster를 `ERROR`로 만들며 callback token은 Redis 일회성이다 | `drover/api/callback.py:k3s_callback`, `drover/services/provisioner.py`, `tests/test_k3s_callback.py` |
+| cloud-init callback 및 HA/agent handoff | implemented | source-reviewed, test-defined | 실패 보고나 30분 시간 초과는 해당 cluster만 `ERROR`로 만든다. callback token은 Redis 일회성이며, 무효·만료·사용된 token은 `403`으로 거부하고 상태를 바꾸지 않는다 | `drover/api/callback.py:k3s_callback`, `drover/services/provisioner.py`, `tests/test_k3s_callback.py` |
 | nodegroup·Stampede autoscale | implemented | 0.4.10–12 native CPU0→2→0·GPU0→1 실제 CUDA/allocatable1/SUCCEEDED, nullable durable replay200·baseline UID 유지 | 600초 idle·300초 cooldown·pending/drain/min/max guard 유지. 실제 GPU 자연축소는 VM404 뒤 Cinder `error_deleting` boot volume(`rbd.Timeout` 시간대 상관)으로 FAILED; owner 결정에 따라 force/reset 없이 volume·tracking·fixture 보존([receipt](docs/release-0.4.0.md#native-gpu-natural-scale-in-and-final-cleanup-boundary)) | `drover/services/autoscale.py`, `drover/services/stampede.py`, `drover/services/gpu.py`, `drover/services/kube.py`, `drover/services/cinder.py`, `tests/test_k3s_stampede.py`, `docs/release-0.4.0.md` |
 | OpenStack drift reconciliation | implemented | source-reviewed, test-defined | orphan은 보고만 하고 자동 삭제하지 않는다 | `drover/services/reconciliation.py:reconcile_cluster`, `tests/test_reconciliation.py` |
 | Requester trust / cluster resource authority / GPU admission | implemented | 0.4.10/11 actual caller-admitted create/cleanup, all-plugin native guest proof·configured GPU admission; local suite/SDK/MariaDB ledger | 전체 guest credential rotation/reauthorization matrix의 재실행 아님; legacy 재인가 필요; trust DELETE 장애/sweep·expiry 경계는 유지 | `drover/services/execution.py`, `delegation.py`, `cluster_authority.py`, `guest_rollout.py`, `afterglow.py`, `autoscale.py`, `tests/test_execution_authority.py`, `tests/test_native_trust_loopback.py`, `docs/release-0.4.0.md` |
@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "592c031b9d1ff3f93e652633059771aa23d79f3e61258c58847dfbfaf49256f4",
-  "reviewed_at": "2026-12-24T15:46:09Z",
-  "summary": "Keep clusters ACTIVE on transient reconcile failures; admit reauthorization and ACTIVE recovery of reconcile-owned ERROR from recorded operations; add can_reauthorize. No topology, schema, dependency or deployment change."
+  "source_sha256": "b76d212bc3fe5d155442ed0489b2321186d5d8275a5a39bbd5056a65a8f23b86",
+  "reviewed_at": "2026-12-24T18:53:30Z",
+  "summary": "POST /v1/callback: a rejected token changes no state and is logged at a limited rate; removed fail_waiting_callback_operations. Timeout recovery stays per operation. No topology, schema, dependency or deployment change."
 }
 ```
 <!-- architecture-review:end -->

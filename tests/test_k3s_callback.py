@@ -428,36 +428,6 @@ async def test_callback_allowed_cidr_succeeds_and_consumes_token():
 
 
 @pytest.mark.asyncio
-async def test_callback_invalid_expired_reused_token_fails_waiting_operation():
-    """Expired/invalid/reused token fails waiting operation and enqueues no job."""
-    with (
-        patch("drover.api.callback.k3s_cluster") as mock_db,
-        patch("drover.api.callback.operations") as mock_ops,
-        patch("drover.api.callback._jobs_svc") as mock_jobs,
-    ):
-        mock_db.consume_ha_callback_token = AsyncMock(return_value=None)
-        mock_db.consume_callback_token = AsyncMock(return_value=None)
-        mock_ops.fail_waiting_callback_operations = AsyncMock(return_value=["op-123"])
-
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            resp = await ac.post(
-                "/v1/callback",
-                json={
-                    "token": "reused-or-expired-token",
-                    "success": True,
-                },
-                headers={"X-Openstack-Request-Id": "req-callback-test-123"},
-            )
-
-        assert resp.status_code == 403
-        mock_ops.fail_waiting_callback_operations.assert_called_once()
-        call_kwargs = mock_ops.fail_waiting_callback_operations.call_args.kwargs
-        assert call_kwargs["request_id"] == "req-callback-test-123"
-        assert "source_ip" in call_kwargs
-        mock_jobs.enqueue_job.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_callback_event_contains_request_id_and_source_ip():
     """Valid callback appends operation event containing request_id and source_ip."""
     mock_op = MagicMock()
