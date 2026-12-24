@@ -5,13 +5,8 @@ ssh_authorized_keys:
   - {{ ssh_public_key }}
 {% endif %}
 
-package_update: true
-packages:
-  - curl
-  - jq
-
 write_files:
-{% for wf in pod_route_files %}
+{% for wf in bootstrap_files %}
   - path: {{ wf.path }}
     permissions: "{{ wf.permissions }}"
     content: |
@@ -30,6 +25,10 @@ write_files:
       set -euo pipefail
       LOG="/var/log/k3s-agent.log"
       log() { echo "[k3s-agent] $(date '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$LOG"; }
+      if ! missing=$(/opt/k3s/ensure-packages.sh curl jq); then
+        log "ERROR: ${missing}"
+        exit 1
+      fi
       if ! /bin/bash /opt/k3s/pin-primary-network.sh; then
         log "ERROR: primary network pin missing; retrying via systemd"
         exit 1
@@ -65,6 +64,8 @@ write_files:
       NODE_IP="${AFTERGLOW_K3S_NODE_IP}"
       log "k3s 에이전트 설치 시작 (버전: {{ k3s_version }}, node-ip: ${NODE_IP})..."
       _EXEC_ARGS="agent{% for arg in extra_agent_args %} {{ arg | shlex_quote }}{% endfor %}"
+      . /opt/k3s/k3s-payload.sh
+      prepare_k3s_payload {{ k3s_version | shlex_quote }}
       curl -sfL https://get.k3s.io | \
         INSTALL_K3S_VERSION={{ k3s_version | shlex_quote }} \
         K3S_URL={{ ('https://' ~ server_ip ~ ':6443') | shlex_quote }} \
