@@ -112,6 +112,100 @@ prepare_k3s_payload() {
 """
 
 
+# First boot can step the wall clock (NTP) exactly when a late network recovers,
+# which also moves Bash's SECONDS. Measure wait budgets with the kernel uptime.
+_NOW_FUNCTION = r"""now() {
+  if ! { IFS=. read -r NOW _ < /proc/uptime; } 2>/dev/null; then NOW="${SECONDS}"; fi
+}"""
+
+# The only texts a server guest may report. Never add command output or variables.
+_BOOTSTRAP_FAILURES = {
+    "required_commands": "required bootstrap commands unavailable after APT retry",
+    "network_pin": "primary network pin missing (server VM network not ready or not identifiable)",
+    "kms_socket": "KMS socket not ready after 120s",
+    "k3s_install": "k3s installation failed",
+    "kubeconfig": "kubeconfig not found after 10min",
+    "apiserver": "kube-apiserver not ready after 10min",
+    "restart_loop": "k3s restart loop detected",
+    "node_token": "k3s node-token not found after 5min",
+}
+_BOOTSTRAP_FAILURE_REPORTER = "/opt/k3s/report-bootstrap-failure.sh"
+
+# Bodies are JSON-encoded by Drover: FCOS has no Python, and the Ubuntu preflight
+# can fail with neither curl nor jq. The body reaches the HTTP client on stdin.
+#
+# Retry only when the request cannot have been processed. The API consumes the
+# one-time token first, and answers a reused token by failing every operation that
+# waits for a callback, so an unanswered request must not be repeated.
+_BOOTSTRAP_FAILURE_SCRIPT = r"""#!/bin/bash
+# Usage: report-bootstrap-failure.sh STEP
+set -uo pipefail
+URL=__URL__
+BUDGET_SECONDS=__BUDGET_SECONDS__
+DELAY=__INITIAL_DELAY_SECONDS__
+MARKER="${0%/*}/bootstrap-failure-reported"
+STEP="${1:-}"
+case "${STEP}" in
+__BODIES__
+  *) echo "[k3s-bootstrap] unknown failure step" >&2; exit 2 ;;
+esac
+
+log() { echo "[k3s-bootstrap] failure report (${STEP}): $*" >&2; }
+__NOW__
+
+# Print "<HTTP status> <0 when the request was never sent>".
+send() {
+  if command -v curl >/dev/null 2>&1; then
+    printf '%s' "${BODY}" | curl -s -o /dev/null -w '%{http_code} %{time_pretransfer}' \
+      --connect-timeout 5 --max-time 15 -X POST -H 'Content-Type: application/json' \
+      --data-binary @- "${URL}" 2>/dev/null
+    return 0
+  fi
+  # The 45 s limit only cuts off name resolution, which has no timeout in Python.
+  printf '%s' "${BODY}" | timeout -k 2s 45s python3 -c '
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+request = Request(sys.argv[1], data=sys.stdin.buffer.read(), headers={"Content-Type": "application/json"})
+try:
+    print(build_opener(NoRedirect).open(request, timeout=10).status, 1)
+except HTTPError as error:
+    print(error.code, 1)
+except URLError:
+    print("000 0")
+except Exception:
+    print("000 1")
+' "${URL}" 2>/dev/null
+  return 0
+}
+
+now
+DEADLINE=$((NOW + BUDGET_SECONDS))
+while :; do
+  RESULT="$(send)"
+  case "${RESULT}" in
+    2??\ *) log "delivered"; : > "${MARKER}"; exit 0 ;;
+    ''|'000 0'|'000 0.000000'|408\ *|425\ *|429\ *|503\ *) ;;
+    *) log "stopped without retry (HTTP ${RESULT%% *})"; : > "${MARKER}"; exit 1 ;;
+  esac
+  now
+  if [ $((NOW + DELAY)) -ge "${DEADLINE}" ]; then
+    log "gave up after ${BUDGET_SECONDS}s (HTTP ${RESULT%% *})"
+    exit 1
+  fi
+  log "not delivered (HTTP ${RESULT%% *}); retrying in ${DELAY}s"
+  sleep "${DELAY}"
+  DELAY=$((DELAY * 2))
+  if [ "${DELAY}" -gt 30 ]; then DELAY=30; fi
+done
+"""
+
+
 class UserdataResult(NamedTuple):
     """cloud-init 또는 Ignition userdata 렌더링 결과."""
 
@@ -145,6 +239,29 @@ def verify_no_service_password(text: str, settings: Any = None) -> None:
             raise ValueError("Rendered output contains service os_password")
 
 
+def _build_bootstrap_failure_reporter(
+    callback_url: str,
+    callback_token: str,
+    *,
+    budget_seconds: int = 300,
+    initial_delay_seconds: int = 2,
+) -> str:
+    """Build the reporter shared by every server bootstrap failure path."""
+    bodies = "\n".join(
+        f"  {step}) BODY="
+        + shlex.quote(json.dumps({"token": callback_token, "success": False, "error": error}))
+        + " ;;"
+        for step, error in _BOOTSTRAP_FAILURES.items()
+    )
+    return (
+        _BOOTSTRAP_FAILURE_SCRIPT.replace("__NOW__", _NOW_FUNCTION)
+        .replace("__BUDGET_SECONDS__", str(budget_seconds))
+        .replace("__INITIAL_DELAY_SECONDS__", str(initial_delay_seconds))
+        .replace("__URL__", shlex.quote(callback_url + "/v1/callback"))
+        .replace("__BODIES__", bodies)
+    )
+
+
 def _build_k3s_network_pin_script(
     *,
     primary_network_id: str,
@@ -152,18 +269,16 @@ def _build_k3s_network_pin_script(
     rancher_dir: str = "/etc/rancher/k3s",
     sys_class_net_dir: str = "/sys/class/net",
     metadata_url: str = "http://169.254.169.254/openstack/latest/network_data.json",
-    retry_count: int = 15,
-    retry_delay_seconds: int = 2,
+    wait_seconds: int = 180,
+    poll_seconds: int = 1,
 ) -> str:
     """Build the first-boot script that pins K3s to the creation network."""
     primary_network_id = _validate_pin_input("primary_network_id", primary_network_id)
     rancher_dir = _validate_pin_input("rancher_dir", rancher_dir)
     sys_class_net_dir = _validate_pin_input("sys_class_net_dir", sys_class_net_dir)
     metadata_url = _validate_pin_input("metadata_url", metadata_url)
-    if retry_count < 1:
-        raise ValueError("retry_count는 1 이상이어야 합니다")
-    if retry_delay_seconds < 0:
-        raise ValueError("retry_delay_seconds는 0 이상이어야 합니다")
+    if wait_seconds < 0 or poll_seconds < 0:
+        raise ValueError("wait_seconds와 poll_seconds는 0 이상이어야 합니다")
 
     primary_network_id_q = shlex.quote(primary_network_id)
     rancher_dir_q = shlex.quote(rancher_dir)
@@ -178,8 +293,8 @@ PRIMARY_NETWORK_ID=__PRIMARY_NETWORK_ID__
 RANCHER_DIR=__RANCHER_DIR__
 SYS_CLASS_NET_DIR=__SYS_CLASS_NET_DIR__
 METADATA_URL=__METADATA_URL__
-RETRY_COUNT=__RETRY_COUNT__
-RETRY_DELAY_SECONDS=__RETRY_DELAY_SECONDS__
+WAIT_SECONDS=__WAIT_SECONDS__
+POLL_SECONDS=__POLL_SECONDS__
 ENV_FILE="${RANCHER_DIR}/afterglow-primary-network.env"
 YAML_FILE="${RANCHER_DIR}/config.yaml.d/10-afterglow-primary-network.yaml"
 PIN_LOCK_FILE="${RANCHER_DIR}/afterglow-primary-network.lock"
@@ -187,6 +302,8 @@ NIC_HANDLER="${AFTERGLOW_NIC_HANDLER:-/usr/local/sbin/afterglow-nic-up.sh}"
 
 log() { echo "[afterglow-k3s-pin] $*" | systemd-cat -t afterglow-k3s-pin 2>/dev/null || echo "[afterglow-k3s-pin] $*" >&2; }
 fail() { log "ERROR: primary network pin missing: $*"; exit 1; }
+
+__NOW__
 
 is_ipv4() {
   local value="$1" part
@@ -253,17 +370,22 @@ else
 
   METADATA_JSON=""
   METADATA_OK=0
-  while IFS= read -r _iface; do
-    for _attempt in $(seq 1 "${RETRY_COUNT}"); do
+  # One budget for all interfaces: a dead first NIC must not delay a working one.
+  now
+  WAIT_DEADLINE=$((NOW + WAIT_SECONDS))
+  while :; do
+    while IFS= read -r _iface; do
       _candidate="$(curl --interface "${_iface}" -fsS --connect-timeout 2 --max-time 4 "${METADATA_URL}" 2>/dev/null || true)"
       if [ -n "${_candidate}" ] && jq -e 'type == "object"' >/dev/null 2>&1 <<< "${_candidate}"; then
         METADATA_JSON="${_candidate}"
         METADATA_OK=1
         break 2
       fi
-      [ "${_attempt}" -lt "${RETRY_COUNT}" ] && sleep "${RETRY_DELAY_SECONDS}"
-    done
-  done < <(physical_ifaces)
+    done < <(physical_ifaces)
+    now
+    [ "${NOW}" -lt "${WAIT_DEADLINE}" ] || break
+    sleep "${POLL_SECONDS}"
+  done
 
   if [ "${METADATA_OK}" -eq 1 ]; then
     _matching_links=()
@@ -289,10 +411,15 @@ else
     AFTERGLOW_K3S_PRIMARY_IFACE="${_mac_matches[0]}"
     is_iface "${AFTERGLOW_K3S_PRIMARY_IFACE}" || fail "primary interface name is invalid"
 
-    for _second in $(seq 0 60); do
+    # Use what is left of the budget, but never less than 60 s.
+    now
+    if [ "${WAIT_DEADLINE}" -lt $((NOW + 60)) ]; then WAIT_DEADLINE=$((NOW + 60)); fi
+    while :; do
       AFTERGLOW_K3S_NODE_IP="$(global_ipv4 "${AFTERGLOW_K3S_PRIMARY_IFACE}" || true)"
       [ -n "${AFTERGLOW_K3S_NODE_IP}" ] && break
-      [ "${_second}" -lt 60 ] && sleep 1
+      now
+      [ "${NOW}" -lt "${WAIT_DEADLINE}" ] || break
+      sleep 1
     done
     is_ipv4 "${AFTERGLOW_K3S_NODE_IP}" || fail "primary interface has no unique global IPv4"
   else
@@ -339,8 +466,9 @@ fi
         .replace("__RANCHER_DIR__", rancher_dir_q)
         .replace("__SYS_CLASS_NET_DIR__", sys_class_net_dir_q)
         .replace("__METADATA_URL__", metadata_url_q)
-        .replace("__RETRY_COUNT__", str(retry_count))
-        .replace("__RETRY_DELAY_SECONDS__", str(retry_delay_seconds))
+        .replace("__WAIT_SECONDS__", str(wait_seconds))
+        .replace("__POLL_SECONDS__", str(poll_seconds))
+        .replace("__NOW__", _NOW_FUNCTION)
         .replace("__SERVER_YAML__", server_yaml)
     )
 
@@ -587,12 +715,11 @@ def _build_server_ignition(
     node_name = server_node_name or f"{cluster_name}-server"
     install_script = f"""#!/bin/bash
 set -euo pipefail
-if ! /bin/bash /opt/k3s/pin-primary-network.sh; then
-  curl -sf -X POST {shlex.quote(callback_url + "/v1/callback")} \
-    -H "Content-Type: application/json" \
-    -d '{{"token": "{callback_token}", "success": false, "error": "primary network pin missing"}}' || true
-  exit 1
-fi
+fail() {{ /bin/bash {_BOOTSTRAP_FAILURE_REPORTER} "$1" || true; exit 1; }}
+/bin/bash /opt/k3s/pin-primary-network.sh || fail network_pin
+# The limit is below the unit's own, so that a hung install is still reported.
+timeout -k 10s 15m /bin/bash <<'K3S_INSTALL' || fail k3s_install
+set -euo pipefail
 . /etc/rancher/k3s/afterglow-primary-network.env
 SERVER_IP="${{AFTERGLOW_K3S_NODE_IP}}"
 . /opt/k3s/k3s-payload.sh
@@ -608,6 +735,7 @@ curl -sfL https://get.k3s.io | \
     {cloud_controller_args} \
     {extra_args_str} \
     --node-name={shlex.quote(node_name)}
+K3S_INSTALL
 nohup /bin/bash /opt/k3s/callback.sh > /var/log/k3s-callback.log 2>&1 &
 """
 
@@ -616,10 +744,13 @@ Description=K3s Server Install - {cluster_name}
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=!/etc/rancher/k3s/k3s.yaml
+# A reported failure used up the callback token; a reboot must not report again.
+ConditionPathExists=!/opt/k3s/bootstrap-failure-reported
 
 [Service]
 Type=oneshot
-TimeoutStartSec=15min
+# Network pin (about 4 min) + install (15 min) + failure report (about 5 min).
+TimeoutStartSec=26min
 RemainAfterExit=yes
 ExecStart=/bin/bash /opt/k3s/install.sh
 StandardOutput=journal
@@ -658,6 +789,13 @@ WantedBy=multi-user.target
     )
 
     files.append(_ignition_file("/opt/k3s/callback.sh", callback_sh, mode=0o750))
+    files.append(
+        _ignition_file(
+            _BOOTSTRAP_FAILURE_REPORTER,
+            _build_bootstrap_failure_reporter(callback_url, callback_token),
+            mode=0o750,
+        )
+    )
     files.append(_ignition_file("/opt/k3s/install.sh", install_script, mode=0o750))
     files.append(_ignition_file("/etc/systemd/system/k3s-install.service", install_unit, mode=0o644))
 
@@ -842,7 +980,14 @@ def generate_server_userdata(
         cluster_init=cluster_init,
         join_url=join_url or "",
         ha_node_token=ha_node_token or "",
-        bootstrap_files=_ubuntu_bootstrap_files("k3s.service"),
+        bootstrap_files=[
+            *_ubuntu_bootstrap_files("k3s.service"),
+            {
+                "path": _BOOTSTRAP_FAILURE_REPORTER,
+                "permissions": "0750",
+                "content": _build_bootstrap_failure_reporter(callback_url, callback_token),
+            },
+        ],
     )
     yaml_str = _jinja.get_template("k3s_server.yaml.j2").render(**template_vars)
     verify_no_service_password(yaml_str)

@@ -104,7 +104,7 @@ graph LR
 
 ### K3s guest bootstrap
 
-[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. No network pinning, callback trust, API/schema, or worker readiness transition changes. See the [operator guide](docs/k3s-node-bootstrap.md) and [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py).
+[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. All server bootstrap failure paths share one reporter (`_build_bootstrap_failure_reporter`): fixed error texts, JSON encoded at render time, and about 5 min of retries limited to requests that cannot have been processed, because `k3s_callback` consumes the token first and a reused token makes `fail_waiting_callback_operations` fail every waiting operation. The network pin waits up to 180 s for metadata without relaxed validation. Callback trust, API/schema and worker readiness transitions are unchanged. See the [operator guide](docs/k3s-node-bootstrap.md), [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py) and [`test_k3s_bootstrap_failure.py`](tests/test_k3s_bootstrap_failure.py).
 
 ### Cluster create → callback → ACTIVE
 
@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "b76d212bc3fe5d155442ed0489b2321186d5d8275a5a39bbd5056a65a8f23b86",
-  "reviewed_at": "2026-12-24T18:53:30Z",
-  "summary": "POST /v1/callback: a rejected token changes no state and is logged at a limited rate; removed fail_waiting_callback_operations. Timeout recovery stays per operation. No topology, schema, dependency or deployment change."
+  "source_sha256": "8b4e2f3cd13b3d043d1c281341c8d702fb638c5ab777cbfd21ac4264f81b0d58",
+  "reviewed_at": "2026-12-24T19:28:36Z",
+  "summary": "A rejected callback token changes no state; bootstrap failure reporting merged"
 }
 ```
 <!-- architecture-review:end -->

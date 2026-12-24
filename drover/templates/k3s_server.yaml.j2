@@ -131,14 +131,13 @@ write_files:
       set -o pipefail
       CALLBACK_URL="{{ callback_url }}"
       CALLBACK_TOKEN="{{ callback_token }}"
+      report_failure() { /bin/bash /opt/k3s/report-bootstrap-failure.sh "$1" || true; }
       PIN_ENV="/etc/rancher/k3s/afterglow-primary-network.env"
       if [ ! -r "${PIN_ENV}" ] || ! . "${PIN_ENV}" 2>/dev/null || \
           [[ ! "${AFTERGLOW_K3S_NODE_IP:-}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || \
           [[ ! "${AFTERGLOW_K3S_PRIMARY_IFACE:-}" =~ ^[A-Za-z0-9_.:-]{1,15}$ ]]; then
         echo "[k3s-callback] ERROR: primary network pin missing" | tee -a /var/log/k3s-callback.log
-        curl -sf -X POST "${CALLBACK_URL}/v1/callback" \
-          -H "Content-Type: application/json" \
-          -d "{\"token\": \"${CALLBACK_TOKEN}\", \"success\": false, \"error\": \"primary network pin missing\"}" || true
+        report_failure network_pin
         exit 1
       fi
 
@@ -154,9 +153,7 @@ write_files:
 
       if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
         log "ERROR: kubeconfig not found after 10 minutes"
-        curl -sf -X POST "${CALLBACK_URL}/v1/callback" \
-          -H "Content-Type: application/json" \
-          -d "{\"token\": \"${CALLBACK_TOKEN}\", \"success\": false, \"error\": \"kubeconfig not found after 10min\"}" || true
+        report_failure kubeconfig
         exit 1
       fi
 
@@ -176,9 +173,7 @@ write_files:
       done
       if [ "${APISERVER_READY}" -ne 1 ]; then
         log "ERROR: kube-apiserver /livez did not return OK after 10 min"
-        curl -sf -X POST "${CALLBACK_URL}/v1/callback" \
-          -H "Content-Type: application/json" \
-          -d "{\"token\": \"${CALLBACK_TOKEN}\", \"success\": false, \"error\": \"kube-apiserver not ready after 10min\"}" || true
+        report_failure apiserver
         exit 1
       fi
       log "kube-apiserver is ready"
@@ -188,9 +183,7 @@ write_files:
       RESTART_THRESHOLD=5
       if [ "${K3S_RESTARTS}" -ge "${RESTART_THRESHOLD}" ]; then
         log "ERROR: k3s가 ${K3S_RESTARTS}회 재시작됨 — 재시작 루프 감지 (임계: ${RESTART_THRESHOLD})"
-        curl -sf -X POST "${CALLBACK_URL}/v1/callback" \
-          -H "Content-Type: application/json" \
-          -d "{\"token\": \"${CALLBACK_TOKEN}\", \"success\": false, \"error\": \"k3s restart loop detected (${K3S_RESTARTS} restarts, threshold=${RESTART_THRESHOLD})\"}" || true
+        report_failure restart_loop
         exit 1
       fi
       log "k3s restart count: ${K3S_RESTARTS} (threshold: ${RESTART_THRESHOLD}) — OK"
@@ -202,6 +195,12 @@ write_files:
         fi
         sleep 1
       done
+      # The API rejects a success callback without a node token.
+      if [ ! -s /var/lib/rancher/k3s/server/node-token ]; then
+        log "ERROR: node-token not found after 5 minutes"
+        report_failure node_token
+        exit 1
+      fi
 
 {% if cloud_conf %}
       # cloud-config secret 생성 (플러그인 공통 1회)
@@ -283,24 +282,12 @@ runcmd:
   - |
     if ! missing=$(/opt/k3s/ensure-packages.sh curl jq{% if barbican_kms_enabled %} podman file{% endif %}); then
       echo "[k3s-bootstrap] ERROR: ${missing}" >&2
-      # curl and jq can themselves be missing. Use cloud-init's Python runtime.
-      timeout -k 2s 32s python3 - {{ (callback_url ~ "/v1/callback") | shlex_quote }} {{ callback_token | shlex_quote }} "${missing}" <<'PYTHON' || true
-    import json
-    import sys
-    from urllib.request import Request, urlopen
-
-    url, token, error = sys.argv[1:]
-    body = json.dumps({"token": token, "success": False, "error": error}).encode()
-    with urlopen(Request(url, data=body, headers={"Content-Type": "application/json"}), timeout=30):
-        pass
-    PYTHON
+      /bin/bash /opt/k3s/report-bootstrap-failure.sh required_commands || true
       exit 1
     fi
   - |
     if ! /bin/bash /opt/k3s/pin-primary-network.sh; then
-      curl -sf -X POST {{ (callback_url ~ "/v1/callback") | shlex_quote }} \
-        -H "Content-Type: application/json" \
-        -d '{"token": {{ callback_token | shlex_quote }}, "success": false, "error": "primary network pin missing"}' || true
+      /bin/bash /opt/k3s/report-bootstrap-failure.sh network_pin || true
       exit 1
     fi
   - udevadm control --reload-rules
@@ -319,12 +306,13 @@ runcmd:
     if [ ! -S /var/lib/kms/kms.sock ]; then
       echo "[k3s-server] ERROR: KMS sock not ready after 120s"
       journalctl -u barbican-kms --no-pager -n 50
+      /bin/bash /opt/k3s/report-bootstrap-failure.sh kms_socket || true
       exit 1
     fi
     echo "[k3s-server] KMS sock ready, proceeding to k3s install"
 {% endif %}
   - |
-    bash <<'K3S_INSTALL' || exit 1
+    bash <<'K3S_INSTALL' || { /bin/bash /opt/k3s/report-bootstrap-failure.sh k3s_install || true; exit 1; }
     set -euo pipefail
     # k3s 서버 설치 (KMS sock 이 이미 존재해 자동 enable + start 가 정상 부팅)
     . /etc/rancher/k3s/afterglow-primary-network.env

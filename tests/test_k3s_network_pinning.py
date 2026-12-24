@@ -90,8 +90,14 @@ def _run_pin(
     server: bool = True,
     extra_iface: bool = False,
     metadata_url: str = "http://metadata.test/network_data.json",
+    wait_seconds: int = 20,
+    curl: str | None = None,
+    ip: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path]:
     sys_class_net, fake_bin, metadata_file = _prepare_guest(tmp_path, extra_iface=extra_iface)
+    for name, content in (("curl", curl), ("ip", ip)):
+        if content is not None:
+            _write_executable(fake_bin / name, content)
     rancher_dir = tmp_path / "nested" / "etc" / "rancher" / "k3s"
     script = _build_k3s_network_pin_script(
         primary_network_id="net-primary",
@@ -99,8 +105,8 @@ def _run_pin(
         rancher_dir=str(rancher_dir),
         sys_class_net_dir=str(sys_class_net),
         metadata_url=metadata_url,
-        retry_count=2,
-        retry_delay_seconds=0,
+        wait_seconds=wait_seconds,
+        poll_seconds=0,
     )
     script_path = tmp_path / "pin.sh"
     script_path.write_text(script)
@@ -168,8 +174,8 @@ def test_pin_fails_closed_for_ambiguous_fallback(tmp_path):
             rancher_dir=str(rancher_dir),
             sys_class_net_dir=str(sys_class_net),
             metadata_url="http://metadata.test/network_data.json",
-            retry_count=1,
-            retry_delay_seconds=0,
+            wait_seconds=0,
+            poll_seconds=0,
         )
     )
     script_path.chmod(0o750)
@@ -194,3 +200,46 @@ def test_pin_fails_closed_for_ambiguous_fallback(tmp_path):
 def test_pin_rejects_invalid_network_identity(value):
     with pytest.raises(ValueError):
         _build_k3s_network_pin_script(primary_network_id=value, server=True)
+
+
+def test_pin_waits_for_late_metadata_and_address(tmp_path):
+    late = """#!/bin/bash
+echo x >> "$CURL_LOG"
+[ "$(wc -l < "$CURL_LOG")" -gt 9 ] || exit 28
+cat "$METADATA_FILE"
+"""
+    no_address_twice = """#!/bin/bash
+echo x >> "$HANDLER_LOG.ip"
+[ "$(wc -l < "$HANDLER_LOG.ip")" -gt 2 ] || exit 0
+echo '2: eth-primary inet 192.0.2.10/24 scope global eth-primary'
+"""
+    result, rancher_dir, curl_log, _ = _run_pin(tmp_path, curl=late, ip=no_address_twice)
+    assert result.returncode == 0, result.stderr
+    assert len(curl_log.read_text().splitlines()) == 10
+    assert "NODE_IP=192.0.2.10\n" in (rancher_dir / "afterglow-primary-network.env").read_text()
+
+
+def test_pin_is_not_delayed_by_a_dead_first_nic(tmp_path):
+    dead_first = """#!/bin/bash
+echo "$2" >> "$CURL_LOG"
+[ "$2" != eth-primary ] || exit 28
+cat "$METADATA_FILE"
+"""
+    result, rancher_dir, curl_log, _ = _run_pin(tmp_path, curl=dead_first)
+    assert result.returncode == 0, result.stderr
+    assert curl_log.read_text().splitlines() == ["eth-primary", "eth-secondary"]
+    assert "PRIMARY_IFACE=eth-primary\n" in (rancher_dir / "afterglow-primary-network.env").read_text()
+
+
+def test_pin_gives_up_after_its_budget_without_relaxing_validation(tmp_path):
+    result, rancher_dir, curl_log, _ = _run_pin(
+        tmp_path, wait_seconds=2, curl='#!/bin/bash\necho x >> "$CURL_LOG"\nsleep 0.1\nexit 28\n',
+    )
+    assert result.returncode == 1
+    assert len(curl_log.read_text().splitlines()) > 2
+    assert not (rancher_dir / "afterglow-primary-network.env").exists()
+
+
+def test_pin_default_budget_is_three_minutes_with_short_polling():
+    script = _build_k3s_network_pin_script(primary_network_id="net-primary", server=True)
+    assert "WAIT_SECONDS=180\nPOLL_SECONDS=1\n" in script
