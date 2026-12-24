@@ -77,7 +77,9 @@ class TestFCOSServerUserdata:
         assert 'CALLBACK_URL="http://api.example.com"' in callback_script
         assert "${CALLBACK_URL}/v1/callback" in callback_script
         assert "/api/k3s/callback" not in callback_script
-        assert "http://api.example.com/v1/callback" in install_script
+        reporter = _decode_file_content(files["/opt/k3s/report-bootstrap-failure.sh"])
+        assert "/opt/k3s/report-bootstrap-failure.sh" in install_script
+        assert "URL=http://api.example.com/v1/callback\n" in reporter
         assert "/api/k3s/callback" not in install_script
 
     def test_fcos_server_ignition_k3s_install_enabled(self):

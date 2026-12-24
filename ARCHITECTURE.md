@@ -104,7 +104,7 @@ graph LR
 
 ### K3s guest bootstrap
 
-[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. No network pinning, callback trust, API/schema, or worker readiness transition changes. See the [operator guide](docs/k3s-node-bootstrap.md) and [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py).
+[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. All server bootstrap failure paths share one reporter (`_build_bootstrap_failure_reporter`): fixed error texts, JSON encoded at render time, and about 5 min of retries limited to requests that cannot have been processed, because `k3s_callback` consumes the token first and a reused token makes `fail_waiting_callback_operations` fail every waiting operation. The network pin waits up to 180 s for metadata without relaxed validation. Callback trust, API/schema and worker readiness transitions are unchanged. See the [operator guide](docs/k3s-node-bootstrap.md), [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py) and [`test_k3s_bootstrap_failure.py`](tests/test_k3s_bootstrap_failure.py).
 
 ### Cluster create → callback → ACTIVE
 
@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "592c031b9d1ff3f93e652633059771aa23d79f3e61258c58847dfbfaf49256f4",
-  "reviewed_at": "2026-12-24T15:46:09Z",
-  "summary": "Keep clusters ACTIVE on transient reconcile failures; admit reauthorization and ACTIVE recovery of reconcile-owned ERROR from recorded operations; add can_reauthorize. No topology, schema, dependency or deployment change."
+  "source_sha256": "4d78e6a4d231b785ef612fda9870cb213665d7f04b1e728c79b5572b8ef407f4",
+  "reviewed_at": "2026-12-24T18:22:22Z",
+  "summary": "Every server bootstrap failure is reported once; error recovery merged"
 }
 ```
 <!-- architecture-review:end -->

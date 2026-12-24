@@ -299,11 +299,9 @@ def test_callback_script_contains_restart_check():
 
 
 def test_callback_script_sends_failure_on_restart_loop():
-    """재시작 루프 감지 시 success=false 콜백을 전송하는 curl 명령이 있어야 한다."""
+    """재시작 루프 감지 시 공용 실패 리포터를 호출해야 한다(전송 내용은 test_k3s_bootstrap_failure.py)."""
     script = _render_callback_script()
-    assert "restart loop detected" in script
-    # YAML 이스케이프: \"success\" → \\"success\\" 로 렌더링됨
-    assert "success" in script and "false" in script
+    assert "report_failure restart_loop" in script
 
 
 def test_callback_script_uses_systemctl_show():
@@ -317,7 +315,8 @@ def test_callback_script_exits_on_restart_loop():
     """재시작 루프 감지 시 exit 1로 종료해야 한다."""
     script = _render_callback_script()
     # restart loop 감지 이후 exit 1 패턴
-    loop_pos = script.find("restart loop detected")
+    loop_pos = script.find("report_failure restart_loop")
+    assert loop_pos != -1
     exit_pos = script.find("exit 1", loop_pos)
     assert exit_pos != -1, "restart loop 감지 후 exit 1이 있어야 한다"
 @pytest.mark.asyncio
