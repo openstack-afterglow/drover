@@ -1,0 +1,122 @@
+{
+  "id": "argo-cd",
+  "version": "1.0.0",
+  "title_key": "applications.argo_cd.title",
+  "description_key": "applications.argo_cd.description",
+  "minimum": {
+    "servers": 1,
+    "agents": 0,
+    "server_cpu": 2,
+    "server_memory_mib": 3584,
+    "agent_cpu": 0,
+    "agent_memory_mib": 0
+  },
+  "k3s": {},
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "server_replicas": {
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 2
+      }
+    }
+  },
+  "charts": [
+    {
+      "id": "argo-cd",
+      "namespace": "drover-argo-cd",
+      "source": "oci://ghcr.io/argoproj/argo-helm/argo-cd",
+      "version": "10.20.14",
+      "digest": "sha256:2709b205f2cc5c2e9e013e2c7bb47b6ae295978e4a2bbcd02778862ecbdcaca3",
+      "defaults": {
+        "fullnameOverride": "argocd",
+        "dex": {
+          "enabled": false
+        },
+        "notifications": {
+          "enabled": false
+        },
+        "server": {
+          "service": {
+            "type": "ClusterIP"
+          },
+          "ingress": {
+            "enabled": false
+          }
+        }
+      },
+      "input_mapping": {
+        "server_replicas": "server.replicas"
+      }
+    }
+  ],
+  "health": [
+    {
+      "type": "deployment",
+      "namespace": "drover-argo-cd",
+      "name": "argocd-server"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-argo-cd",
+      "name": "argocd-repo-server"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-argo-cd",
+      "name": "argocd-redis"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-argo-cd",
+      "name": "argocd-applicationset-controller"
+    },
+    {
+      "type": "statefulset",
+      "namespace": "drover-argo-cd",
+      "name": "argocd-application-controller"
+    },
+    {
+      "type": "crd",
+      "name": "applicationsets.argoproj.io"
+    },
+    {
+      "type": "crd",
+      "name": "applications.argoproj.io"
+    },
+    {
+      "type": "crd",
+      "name": "appprojects.argoproj.io"
+    },
+    {
+      "type": "argocd_reconcile",
+      "namespace": "drover-argo-cd"
+    }
+  ],
+  "removal_order": [
+    "argo-cd"
+  ],
+  "cleanup": [
+    {
+      "before": "argo-cd",
+      "path": "/apis/argoproj.io/v1alpha1/applicationsets",
+      "namespace": "drover-argo-cd"
+    },
+    {
+      "before": "argo-cd",
+      "path": "/apis/argoproj.io/v1alpha1/applications",
+      "namespace": "drover-argo-cd"
+    },
+    {
+      "before": "argo-cd",
+      "path": "/apis/argoproj.io/v1alpha1/appprojects",
+      "namespace": "drover-argo-cd",
+      "builtin": [
+        "default"
+      ]
+    }
+  ]
+}

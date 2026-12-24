@@ -14,7 +14,7 @@ Drover는 OpenStack 환경에서 K3s Kubernetes 클러스터의 라이프사이�
 
 **기여자 계약:** [architecture maintenance OpenSpec](../openspec/specs/architecture-maintenance/spec.md), [CI OpenSpec](../openspec/specs/ci-governance/spec.md), [CI 기준선·미해결 위험 evidence](../openspec/specs/ci-governance/evidence.md). 구현·배포 증거는 현재 source 및 각 릴리스 노트와 구분한다.
 
-**[Application templates](application-templates.md)** — source-controlled Helm applications, installation progress, and GitHub Actions egress/Secret boundaries.
+**[Application templates](application-templates.md)** — source-controlled Helm applications (GitHub Actions, Argo CD, Ray, Slurm, Kubeflow Trainer), their requirements, installation progress, removal, and egress/Secret boundaries.
 
 1. **[Afterglow 서비스 통합 및 엔드포인트 디스커버리 마이그레이션 가이드](afterglow-service-integration.md)**
    - Afterglow 서비스의 Keystone 카탈로그 기반 엔드포인트 자동 탐색(Discovery) 전환 계획과 운영 체크리스트

@@ -1,0 +1,119 @@
+{
+  "id": "kubeflow-trainer",
+  "version": "1.0.0",
+  "title_key": "applications.kubeflow_trainer.title",
+  "description_key": "applications.kubeflow_trainer.description",
+  "minimum": {
+    "servers": 1,
+    "agents": 0,
+    "server_cpu": 4,
+    "server_memory_mib": 7168,
+    "agent_cpu": 0,
+    "agent_memory_mib": 0
+  },
+  "k3s": {},
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "charts": [
+    {
+      "id": "kubeflow-trainer",
+      "namespace": "drover-kubeflow-trainer",
+      "source": "oci://ghcr.io/kubeflow/charts/kubeflow-trainer",
+      "version": "2.4.0",
+      "digest": "sha256:2234be436c58ea843e1e82a9d5c74add9f4bfd12847877052efd9a1d447427e8",
+      "defaults": {
+        "webhook": {
+          "failurePolicy": "Fail"
+        },
+        "dataCache": {
+          "enabled": false
+        }
+      },
+      "input_mapping": {}
+    }
+  ],
+  "health": [
+    {
+      "type": "deployment",
+      "namespace": "drover-kubeflow-trainer",
+      "name": "kubeflow-trainer-controller-manager"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-kubeflow-trainer",
+      "name": "jobset-controller"
+    },
+    {
+      "type": "crd",
+      "name": "trainjobs.trainer.kubeflow.org"
+    },
+    {
+      "type": "crd",
+      "name": "optimizationjobs.trainer.kubeflow.org"
+    },
+    {
+      "type": "crd",
+      "name": "trainingruntimes.trainer.kubeflow.org"
+    },
+    {
+      "type": "crd",
+      "name": "clustertrainingruntimes.trainer.kubeflow.org"
+    },
+    {
+      "type": "crd",
+      "name": "jobsets.jobset.x-k8s.io"
+    },
+    {
+      "type": "admission",
+      "path": "/apis/trainer.kubeflow.org/v1alpha1/trainjobs",
+      "namespace": "drover-kubeflow-trainer",
+      "denied_by": "validator.trainjob.trainer.kubeflow.org",
+      "object": {
+        "apiVersion": "trainer.kubeflow.org/v1alpha1",
+        "kind": "TrainJob",
+        "metadata": {
+          "generateName": "drover-webhook-probe-"
+        },
+        "spec": {
+          "runtimeRef": {
+            "name": "drover-webhook-probe-missing-runtime",
+            "kind": "ClusterTrainingRuntime"
+          }
+        }
+      }
+    }
+  ],
+  "removal_order": [
+    "kubeflow-trainer"
+  ],
+  "cleanup": [
+    {
+      "before": "kubeflow-trainer",
+      "path": "/apis/trainer.kubeflow.org/v1alpha1/trainjobs",
+      "namespace": "drover-kubeflow-trainer"
+    },
+    {
+      "before": "kubeflow-trainer",
+      "path": "/apis/trainer.kubeflow.org/v1alpha1/optimizationjobs",
+      "namespace": "drover-kubeflow-trainer"
+    },
+    {
+      "before": "kubeflow-trainer",
+      "path": "/apis/trainer.kubeflow.org/v1alpha1/trainingruntimes",
+      "namespace": "drover-kubeflow-trainer"
+    },
+    {
+      "before": "kubeflow-trainer",
+      "path": "/apis/trainer.kubeflow.org/v1alpha1/clustertrainingruntimes",
+      "guard": true
+    },
+    {
+      "before": "kubeflow-trainer",
+      "path": "/apis/jobset.x-k8s.io/v1alpha2/jobsets",
+      "namespace": "drover-kubeflow-trainer"
+    }
+  ]
+}

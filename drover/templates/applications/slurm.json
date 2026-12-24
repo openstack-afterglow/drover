@@ -1,0 +1,288 @@
+{
+  "id": "slurm",
+  "version": "1.0.0",
+  "title_key": "applications.slurm.title",
+  "description_key": "applications.slurm.description",
+  "minimum": {
+    "servers": 1,
+    "agents": 1,
+    "server_cpu": 4,
+    "server_memory_mib": 7168,
+    "agent_cpu": 4,
+    "agent_memory_mib": 7168
+  },
+  "k3s": {},
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "worker_replicas": {
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 2
+      },
+      "worker_cpu": {
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 2
+      },
+      "worker_memory": {
+        "type": "string",
+        "enum": [
+          "1Gi",
+          "2Gi",
+          "4Gi"
+        ],
+        "default": "1Gi"
+      }
+    }
+  },
+  "charts": [
+    {
+      "id": "slurm-operator-crds",
+      "namespace": "drover-slurm",
+      "source": "oci://ghcr.io/slinkyproject/charts/slurm-operator-crds",
+      "version": "1.3.0",
+      "digest": "sha256:b2ab5d52cc550bee7c0e1d40de972c81cebc73da91867952fb74b85e0c5d577c",
+      "defaults": {},
+      "input_mapping": {}
+    },
+    {
+      "id": "slurm-operator",
+      "namespace": "drover-slurm",
+      "source": "oci://ghcr.io/slinkyproject/charts/slurm-operator",
+      "version": "1.3.0",
+      "digest": "sha256:1362d65a78223b9cd84112c3b4eb7fff0fc1912fc7e966918f8ecaebf477be49",
+      "defaults": {
+        "certManager": {
+          "enabled": false
+        },
+        "operator": {
+          "namespaces": "drover-slurm"
+        },
+        "webhook": {
+          "namespaces": "drover-slurm"
+        }
+      },
+      "input_mapping": {}
+    },
+    {
+      "id": "slurm",
+      "namespace": "drover-slurm",
+      "source": "oci://ghcr.io/slinkyproject/charts/slurm",
+      "version": "1.3.0",
+      "digest": "sha256:d91a095fae43bce26f5eddd875dc49d0574453a592f114f29994f890288b5999",
+      "defaults": {
+        "fullnameOverride": "slurm",
+        "accounting": {
+          "enabled": false
+        },
+        "controller": {
+          "persistence": {
+            "enabled": true,
+            "resources": {
+              "requests": {
+                "storage": "10Gi"
+              }
+            }
+          }
+        },
+        "nodesets": {
+          "cpu": {
+            "partition": {
+              "enabled": true,
+              "config": "Default=YES"
+            }
+          }
+        },
+        "loginsets": {
+          "main": {
+            "service": {
+              "spec": {
+                "type": "ClusterIP"
+              }
+            }
+          }
+        }
+      },
+      "input_mapping": {
+        "worker_replicas": "nodesets.cpu.replicas",
+        "worker_cpu": [
+          "nodesets.cpu.slurmd.resources.requests.cpu",
+          "nodesets.cpu.slurmd.resources.limits.cpu"
+        ],
+        "worker_memory": [
+          "nodesets.cpu.slurmd.resources.requests.memory",
+          "nodesets.cpu.slurmd.resources.limits.memory"
+        ]
+      }
+    }
+  ],
+  "health": [
+    {
+      "type": "crd",
+      "name": "loginsets.slinky.slurm.net",
+      "after": "slurm-operator-crds"
+    },
+    {
+      "type": "crd",
+      "name": "nodesets.slinky.slurm.net",
+      "after": "slurm-operator-crds"
+    },
+    {
+      "type": "crd",
+      "name": "restapis.slinky.slurm.net",
+      "after": "slurm-operator-crds"
+    },
+    {
+      "type": "crd",
+      "name": "accountings.slinky.slurm.net",
+      "after": "slurm-operator-crds"
+    },
+    {
+      "type": "crd",
+      "name": "tokens.slinky.slurm.net",
+      "after": "slurm-operator-crds"
+    },
+    {
+      "type": "crd",
+      "name": "controllers.slinky.slurm.net",
+      "after": "slurm-operator-crds"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-slurm",
+      "name": "slurm-operator",
+      "after": "slurm-operator"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-slurm",
+      "name": "slurm-operator-webhook",
+      "after": "slurm-operator"
+    },
+    {
+      "type": "condition",
+      "path": "/apis/slinky.slurm.net/v1beta1/controllers",
+      "name": "slurm",
+      "namespace": "drover-slurm",
+      "condition": "SlurmReachable"
+    },
+    {
+      "type": "statefulset",
+      "namespace": "drover-slurm",
+      "name": "slurm-controller"
+    },
+    {
+      "type": "deployment",
+      "namespace": "drover-slurm",
+      "name": "slurm-login-main"
+    },
+    {
+      "type": "slurm_nodes",
+      "path": "/apis/slinky.slurm.net/v1beta1/nodesets",
+      "name": "slurm-worker-cpu",
+      "namespace": "drover-slurm"
+    }
+  ],
+  "health_timeout_seconds": 900,
+  "removal_order": [
+    "slurm",
+    "slurm-operator",
+    "slurm-operator-crds"
+  ],
+  "cleanup": [
+    {
+      "before": "slurm",
+      "path": "/apis/slinky.slurm.net/v1beta1/loginsets",
+      "namespace": "drover-slurm"
+    },
+    {
+      "before": "slurm",
+      "path": "/apis/slinky.slurm.net/v1beta1/nodesets",
+      "namespace": "drover-slurm"
+    },
+    {
+      "before": "slurm",
+      "path": "/apis/slinky.slurm.net/v1beta1/restapis",
+      "namespace": "drover-slurm"
+    },
+    {
+      "before": "slurm",
+      "path": "/apis/slinky.slurm.net/v1beta1/accountings",
+      "namespace": "drover-slurm"
+    },
+    {
+      "before": "slurm",
+      "path": "/apis/slinky.slurm.net/v1beta1/tokens",
+      "namespace": "drover-slurm"
+    },
+    {
+      "before": "slurm",
+      "path": "/apis/slinky.slurm.net/v1beta1/controllers",
+      "namespace": "drover-slurm"
+    },
+    {
+      "before": "slurm-operator",
+      "path": "/apis/slinky.slurm.net/v1beta1/loginsets",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator",
+      "path": "/apis/slinky.slurm.net/v1beta1/nodesets",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator",
+      "path": "/apis/slinky.slurm.net/v1beta1/restapis",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator",
+      "path": "/apis/slinky.slurm.net/v1beta1/accountings",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator",
+      "path": "/apis/slinky.slurm.net/v1beta1/tokens",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator",
+      "path": "/apis/slinky.slurm.net/v1beta1/controllers",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator-crds",
+      "path": "/apis/slinky.slurm.net/v1beta1/loginsets",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator-crds",
+      "path": "/apis/slinky.slurm.net/v1beta1/nodesets",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator-crds",
+      "path": "/apis/slinky.slurm.net/v1beta1/restapis",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator-crds",
+      "path": "/apis/slinky.slurm.net/v1beta1/accountings",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator-crds",
+      "path": "/apis/slinky.slurm.net/v1beta1/tokens",
+      "guard": true
+    },
+    {
+      "before": "slurm-operator-crds",
+      "path": "/apis/slinky.slurm.net/v1beta1/controllers",
+      "guard": true
+    }
+  ]
+}

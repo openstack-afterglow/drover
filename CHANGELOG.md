@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — four more application templates
+
+### 한국어
+
+- 상태: **미배포**.
+- 추가: 애플리케이션 템플릿 `argo-cd`, `ray`, `slurm`, `kubeflow-trainer`([입력·최소 사양·제거 시 주의](docs/application-templates.md)). HTTPS `.tgz` 차트는 SHA-256을 확인한 뒤에만 설치한다.
+- 추가: 새 템플릿을 제거할 때 사용자 데이터가 있으면 `application_data_present`로 멈춘다. 데이터까지 지우려면 `DELETE …?delete_data=true`를 쓴다. `slurm`은 상태 볼륨 때문에 항상 필요하다.
+- 영향: DB migration 추가 없음. `github-actions` 템플릿은 그대로다. 화면에서 새 템플릿을 제거하려면 클라이언트가 `delete_data`를 지원해야 한다. `slurm`에는 기본 StorageClass와 agent 노드가 필요하다.
+
+### English
+
+- Status: **not deployed**.
+- Added: application templates `argo-cd`, `ray`, `slurm` and `kubeflow-trainer` ([inputs, minimum sizes and removal notes](docs/application-templates.md)). HTTPS `.tgz` charts are installed only after their SHA-256 matches.
+- Added: removing a new template stops with `application_data_present` if user data exists. Use `DELETE …?delete_data=true` to delete the data too. `slurm` always needs it because of its state volume.
+- Impact: no new database migration. The `github-actions` template is unchanged. Clients need `delete_data` support to remove the new templates when data exists. `slurm` needs a default StorageClass and an agent node.
+
 ## 0.4.21 — application templates and shorter node bootstrap
 
 ### 한국어

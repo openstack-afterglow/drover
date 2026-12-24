@@ -1,0 +1,181 @@
+{
+  "id": "ray",
+  "version": "1.0.0",
+  "title_key": "applications.ray.title",
+  "description_key": "applications.ray.description",
+  "minimum": {
+    "servers": 1,
+    "agents": 0,
+    "server_cpu": 4,
+    "server_memory_mib": 7168,
+    "agent_cpu": 0,
+    "agent_memory_mib": 0
+  },
+  "k3s": {},
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "worker_replicas": {
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 2
+      },
+      "worker_memory": {
+        "type": "string",
+        "enum": [
+          "1Gi",
+          "2Gi"
+        ],
+        "default": "1Gi"
+      }
+    }
+  },
+  "charts": [
+    {
+      "id": "kuberay-operator",
+      "namespace": "drover-ray",
+      "source": "https://github.com/kuberay-project/kuberay-helm/releases/download/kuberay-operator-1.8.0/kuberay-operator-1.8.0.tgz",
+      "version": "1.8.0",
+      "digest": "sha256:0bbb3dfc2e2a4d2e29a6a05ed82748fecffb0b1a7ced80291ec6a0e005ebb9fd",
+      "defaults": {
+        "singleNamespaceInstall": true
+      },
+      "input_mapping": {},
+      "name": "kuberay-operator"
+    },
+    {
+      "id": "ray-cluster",
+      "namespace": "drover-ray",
+      "source": "https://github.com/kuberay-project/kuberay-helm/releases/download/ray-cluster-1.8.0/ray-cluster-1.8.0.tgz",
+      "version": "1.8.0",
+      "digest": "sha256:53f5f9b5d6db89a97a7a045f1b1fa14e14895052f3ad8b50f02c0d5f246589f5",
+      "defaults": {
+        "fullnameOverride": "ray-cluster",
+        "service": {
+          "type": "ClusterIP"
+        },
+        "head": {
+          "resources": {
+            "requests": {
+              "cpu": 1,
+              "memory": "2Gi"
+            },
+            "limits": {
+              "cpu": 1,
+              "memory": "3Gi"
+            }
+          }
+        },
+        "worker": {
+          "minReplicas": 1,
+          "maxReplicas": 2,
+          "resources": {
+            "requests": {
+              "cpu": 1,
+              "memory": "1Gi"
+            },
+            "limits": {
+              "cpu": 1,
+              "memory": "1Gi"
+            }
+          }
+        }
+      },
+      "input_mapping": {
+        "worker_replicas": "worker.replicas",
+        "worker_memory": [
+          "worker.resources.requests.memory",
+          "worker.resources.limits.memory"
+        ]
+      },
+      "name": "ray-cluster"
+    }
+  ],
+  "health": [
+    {
+      "type": "deployment",
+      "namespace": "drover-ray",
+      "name": "kuberay-operator",
+      "after": "kuberay-operator"
+    },
+    {
+      "type": "crd",
+      "name": "raycronjobs.ray.io",
+      "after": "kuberay-operator"
+    },
+    {
+      "type": "crd",
+      "name": "rayjobs.ray.io",
+      "after": "kuberay-operator"
+    },
+    {
+      "type": "crd",
+      "name": "rayservices.ray.io",
+      "after": "kuberay-operator"
+    },
+    {
+      "type": "crd",
+      "name": "rayclusters.ray.io",
+      "after": "kuberay-operator"
+    },
+    {
+      "type": "ray_cluster",
+      "path": "/apis/ray.io/v1/rayclusters",
+      "namespace": "drover-ray",
+      "name": "ray-cluster"
+    }
+  ],
+  "health_timeout_seconds": 900,
+  "removal_order": [
+    "ray-cluster",
+    "kuberay-operator"
+  ],
+  "cleanup": [
+    {
+      "before": "ray-cluster",
+      "path": "/apis/ray.io/v1/raycronjobs",
+      "namespace": "drover-ray"
+    },
+    {
+      "before": "ray-cluster",
+      "path": "/apis/ray.io/v1/rayjobs",
+      "namespace": "drover-ray"
+    },
+    {
+      "before": "ray-cluster",
+      "path": "/apis/ray.io/v1/rayservices",
+      "namespace": "drover-ray"
+    },
+    {
+      "before": "ray-cluster",
+      "path": "/apis/ray.io/v1/rayclusters",
+      "namespace": "drover-ray"
+    },
+    {
+      "before": "kuberay-operator",
+      "path": "/apis/ray.io/v1/raycronjobs",
+      "namespace": "drover-ray",
+      "guard": true
+    },
+    {
+      "before": "kuberay-operator",
+      "path": "/apis/ray.io/v1/rayjobs",
+      "namespace": "drover-ray",
+      "guard": true
+    },
+    {
+      "before": "kuberay-operator",
+      "path": "/apis/ray.io/v1/rayservices",
+      "namespace": "drover-ray",
+      "guard": true
+    },
+    {
+      "before": "kuberay-operator",
+      "path": "/apis/ray.io/v1/rayclusters",
+      "namespace": "drover-ray",
+      "guard": true
+    }
+  ]
+}
