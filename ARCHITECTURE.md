@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "b2c9b6d93a83424a54b1e8cf1671067f2c564ab839c71362302aac76aa7eb097",
-  "reviewed_at": "2026-12-24T13:32:40Z",
-  "summary": "0.4.21 role pins its implementation commit"
+  "source_sha256": "415f58b13a0116bb8da9ed91683d733cbd3ea21ed6d503a535da6b96759f8fa3",
+  "reviewed_at": "2026-12-24T13:50:55Z",
+  "summary": "Kolla reconfigure applies pending migrations before starting containers"
 }
 ```
 <!-- architecture-review:end -->

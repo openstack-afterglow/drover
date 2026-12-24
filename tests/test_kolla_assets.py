@@ -106,6 +106,13 @@ def test_api_image_preserves_socket_peer():
     assert "application_egress_deny_cidrs = {{ drover_application_egress_deny_cidrs | tojson }}" in template
 
 
+def test_every_rollout_migrates_before_starting_containers():
+    for action in ("deploy", "reconfigure", "upgrade"):
+        tasks = yaml.safe_load((ROLE_DIR / "tasks" / f"{action}.yml").read_text(encoding="utf-8"))
+        included = [t["ansible.builtin.include_tasks"] for t in tasks if "ansible.builtin.include_tasks" in t]
+        assert included.index("config.yml") < included.index("bootstrap_service.yml") < included.index("start.yml"), action
+
+
 def test_action_dispatch_and_ordering():
     """Verify action validation, task inclusion, and migration-before-start ordering."""
     main_tasks_file = ROLE_DIR / "tasks" / "main.yml"
