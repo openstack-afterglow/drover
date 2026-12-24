@@ -449,8 +449,67 @@ async def authority_status(cluster_id: str) -> dict:
     }
 
 
+async def reauthorization_allowed(session: AsyncSession, cluster) -> bool:
+    """The single status rule for admission, the locked re-check and execution of a reauthorization.
+
+    ACTIVE clusters qualify; an ERROR cluster only when recorded operations prove it worked before and
+    failed in reconciliation.
+    """
+    from drover.services import operations
+
+    if cluster is None or cluster.deleted_at is not None:
+        return False
+    return cluster.status == "ACTIVE" or await operations.reconciliation_owns_error(session, cluster)
+
+
+async def mutation_in_progress(session: AsyncSession, cluster_id: str) -> bool:
+    """Whether a queued or running job other than read-only reconciliation blocks a new reauthorization."""
+    from drover.models.orm import DroverJob
+
+    return await session.scalar(
+        select(DroverJob.id).where(
+            DroverJob.cluster_id == cluster_id,
+            DroverJob.status.in_(["queued", "running"]),
+            DroverJob.kind != "reconcile",
+        ).limit(1)
+    ) is not None
+
+
+async def can_reauthorize(project_id: str, cluster_id: str) -> bool:
+    """Whether the cluster would currently admit a reauthorization; the caller's policy is not evaluated."""
+    from drover.db import get_session_factory
+    from drover.models.orm import K3sCluster
+
+    factory = get_session_factory()
+    if factory is None:
+        return False
+    async with factory() as session:
+        cluster = await session.get(K3sCluster, cluster_id)
+        return (
+            cluster is not None and cluster.project_id == project_id
+            and await reauthorization_allowed(session, cluster)
+            and not await mutation_in_progress(session, cluster_id)
+        )
+
+
+async def _require_reauthorizable(project_id: str, cluster_id: str, *, rollout: bool) -> None:
+    from drover.db import get_session_factory
+    from drover.models.orm import K3sCluster
+
+    factory = get_session_factory()
+    if factory is None:
+        raise RuntimeError("Database unavailable for reauthorization")
+    async with factory() as session:
+        cluster = await session.get(K3sCluster, cluster_id)
+        if cluster is None or cluster.project_id != project_id or cluster.deleted_at is not None:
+            raise RuntimeError("Cluster disappeared before reauthorization")
+        # A control-only generation touches no guest, so a transition such as SCALING may proceed as before.
+        if (rollout or cluster.status == "ERROR") and not await reauthorization_allowed(session, cluster):
+            raise RuntimeError("Reauthorization requires an ACTIVE cluster or an ERROR caused by reconciliation")
+
+
 async def plan_reauthorization(session: AsyncSession, cluster) -> tuple[int, list[str], list[str] | None]:
-    """Decide generation, purposes and guest plugin metadata for a new generation of an ACTIVE cluster."""
+    """Decide generation, purposes and guest plugin metadata for a new generation of an admitted cluster."""
     from drover.models.orm import DroverClusterCredential
 
     rows = (await session.scalars(select(DroverClusterCredential).where(
@@ -536,7 +595,6 @@ async def execute_reauthorization(project_id: str, cluster_id: str, payload: dic
     """Revalidate the operator, verify staged credentials, roll the guest credential out, then activate."""
     from drover.crypto import decrypt_app_credential_secret
     from drover.services import guest_rollout, operations
-    from drover.services import store as k3s_store
     from drover.services.delegation import revalidate_principal_sync
     from drover.services.execution_safety import ownership_checkpoint
     from drover.services.worker_ownership import run_sync
@@ -555,10 +613,8 @@ async def execute_reauthorization(project_id: str, cluster_id: str, payload: dic
         for snap in (control, guest):
             if snap is not None:
                 await run_sync(_verify_staged_credential_sync, snap, decrypt_app_credential_secret(snap.secret_encrypted))
+        await _require_reauthorizable(project_id, cluster_id, rollout=guest is not None)
         if guest is not None:
-            cluster = await k3s_store.get_cluster(project_id, cluster_id)
-            if not cluster or cluster.get("deleted_at") or cluster.get("status") != "ACTIVE":
-                raise RuntimeError("Guest credential rollout requires an ACTIVE cluster")
             secret = decrypt_app_credential_secret(guest.secret_encrypted)
             if not _SAFE_SECRET.fullmatch(secret) or not _SAFE_ID.fullmatch(guest.app_credential_id):
                 raise RuntimeError("Guest credential contains characters unsafe for guest configuration rollout")
