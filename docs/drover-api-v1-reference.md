@@ -194,7 +194,7 @@ Requests carrying `Idempotency-Key` retain structured reason/message/quota but *
 
 ### `GET /v1/clusters/{cluster_id}/authorization`
 - **Policy**: `drover:clusters:get`; 다른 프로젝트/없는 cluster는 404.
-- **응답 (200, `ClusterAuthorizationStatus`)**: `cluster_id`, `authorized`(active control row 존재), `active_generation`, `staged_generations`, `credentials`, `owner_revocation_required`(retiring 항목). credential reference는 ID/purpose/generation/owner/state/reason/role names/timestamps/last_error이며 secret은 없습니다. `authorized=true`는 현재 Keystone 권한/authentication이 live 검증됐다는 뜻이 아닙니다.
+- **응답 (200, `ClusterAuthorizationStatus`)**: `cluster_id`, `authorized`(active control row 존재), `can_reauthorize`(지금 `POST .../authorization`을 받을 수 있는 cluster 상태인지: 아래 상태 규칙 충족 + 진행 중 mutation 없음; caller의 재인가 권한은 포함하지 않음), `active_generation`, `staged_generations`, `credentials`, `owner_revocation_required`(retiring 항목). credential reference는 ID/purpose/generation/owner/state/reason/role names/timestamps/last_error이며 secret은 없습니다. `authorized=true`는 현재 Keystone 권한/authentication이 live 검증됐다는 뜻이 아닙니다.
 - **SDK**: `conn.drover.cluster_authorization(cluster_id)`.
 
 ### `POST /v1/clusters/{cluster_id}/authorization`
@@ -203,7 +203,8 @@ Requests carrying `Idempotency-Key` retain structured reason/message/quota but *
 - **응답 (202, `ClusterReauthorizationResponse`)**: `cluster_id`, `generation`, `operation_id`, `job_id`, staged `credentials` reference, `retired_credential_ids`(이번 admission에서 caller 소유의 이미 retiring인 항목을 회수한 ID). **202는 activation 완료가 아닙니다.** operation과 authorization 상태를 poll합니다.
 - **Worker rollout**: 현재 reauthorize capability와 staged token을 검증합니다. `kube-system/cloud-config`·`manila-cloud-secret` Secret, Octavia Ingress `octavia-ingress-controller-config` ConfigMap의 credential keys를 바꾸고 참조 Deployment/DaemonSet/StatefulSet을 restart/rollout wait합니다. KMS required/legacy detect이면 control-plane host별 privileged hostPID Job이 temporary Secret env와 `nsenter`로 `/etc/kubernetes/cloud.conf`(있으면), `/etc/kubernetes/barbican-cloud.conf`를 rewrite하고 `barbican-kms.service` restart/active/socket을 확인합니다. 마지막 Secret-write probe 뒤에만 atomic activation합니다.
 - **실패/retirement**: 부분 실패는 staged `last_error`와 이전 active generation을 유지합니다; guest 객체의 자동 원복은 보장하지 않습니다. 성공 시 이전 active/다른 staged generation을 retiring으로 바꾸고 secret을 지웁니다. 원격 credential 폐기는 owner token 또는 legacy operator의 out-of-band 절차가 필요합니다.
-- **오류**: 프로젝트/cluster 404, non-ACTIVE/busy/concurrent generation 409, issuance denial 403, DB/Keystone issuance unavailable 503. durable rollout 실패는 operation에서 확인합니다.
+- **상태 규칙**: `ACTIVE`, 또는 `ERROR`이지만 operation 이력으로 정상 생성 뒤 reconcile에서 실패했음이 확인되는 cluster. 최신 create가 `SUCCEEDED`이고 최신 scale/delete/rotate_certificates가 실패·미완료가 아니며, 현재 사유가 기록된 reconcile의 것이어야 합니다. 이력이 없으면 거부합니다. 재인가는 cluster 상태를 바꾸지 않으며, 다음 정상 reconcile이 `ACTIVE`로 되돌립니다.
+- **오류**: 프로젝트/cluster 404, 상태 규칙 위반/busy/concurrent generation 409, issuance denial 403, DB/Keystone issuance unavailable 503. durable rollout 실패는 operation에서 확인합니다.
 - **503 진단 경계(source-reviewed)**: `api/delegated.py:issue_credentials`는 delegation/permission/SDK Forbidden 거부만 403으로 변환하고 나머지 예외는 같은 issuance 503으로 변환합니다. SDK3.3.0의 create/delete signature와 resource attributes는 맞습니다. 이전 `_verify_issued`의 `returned roles <= requested roots` 검사는 정상 implied-role 응답도 거부했습니다. 부모가 제공한 기존 요청 access log의 POST 201→DELETE 204는 생성 후 cleanup을 확인하며 blanket Keystone availability/auth 실패가 아닙니다. 위 closure 수정과 `tests/test_native_app_credentials.py`는 이 source defect를 다룹니다(`test-defined`, 실행하지 않음). 실제 deployed graph/기존 실패의 redacted 응답 metadata와 예외 원인을 확인하기 전 live 재시도·성공·guest activation을 주장하지 않습니다.
 - **SDK**: `conn.drover.reauthorize_cluster(cluster_id)`.
 

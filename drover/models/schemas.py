@@ -461,6 +461,10 @@ class ClusterCredentialInfo(BaseModel):
 class ClusterAuthorizationStatus(BaseModel):
     cluster_id: str
     authorized: bool
+    can_reauthorize: bool = Field(
+        default=False,
+        description="The cluster currently admits a reauthorization; the caller still needs the reauthorize policy.",
+    )
     active_generation: int | None = None
     staged_generations: list[int] = []
     owner_revocation_required: list[ClusterCredentialInfo] = []

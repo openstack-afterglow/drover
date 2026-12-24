@@ -18,6 +18,7 @@ from drover.models.orm import DroverJob, DroverOperation, K3sCluster, K3sNodegro
 from drover.services import application_installations, execution, execution_safety, operations, worker_ownership
 from drover.services import delegation as _delegation
 from drover.services.delegation import AdmittedDelegation
+from drover.services.errors import is_transient_provider_failure
 from drover.services.neutron import SecurityGroupQuotaExceeded, SecurityGroupQuotaUnavailable
 
 _logger = logging.getLogger("drover.jobs")
@@ -59,6 +60,10 @@ JOB_TO_OP_KIND = {
 # Job kinds that must run under an admitted operation delegation versus cluster resource authority.
 _OPERATION_KINDS = frozenset({"create", "bootstrap_ha", "provision_agents", "scale", "delete"})
 _TERMINAL_CLUSTER_SAFE_KINDS = frozenset({"reauthorize"})
+# Provider text stays on the operation; the prefix lets the next clean reconcile clear this ERROR.
+_RECONCILE_FAILED_REASON = (
+    f"{operations.RECONCILIATION_REASON_PREFIX} the inventory check did not complete; see the reconcile operation"
+)
 
 
 def _now() -> datetime:
@@ -455,7 +460,9 @@ async def _settle_stampede_job(session: AsyncSession, job: DroverJob, error: str
     ng.updated_at = _now()
 
 
-async def _mark_cluster_failed(session, job: DroverJob, error: str, *, authority_failure: bool = False) -> None:
+async def _mark_cluster_failed(
+    session, job: DroverJob, error: str, *, authority_failure: bool = False, inconclusive: bool = False,
+) -> None:
     if job.kind == _APPLICATION_JOB:
         await application_installations.mark_failed(session, job, error)
         return
@@ -465,11 +472,16 @@ async def _mark_cluster_failed(session, job: DroverJob, error: str, *, authority
     if job.kind in _TERMINAL_CLUSTER_SAFE_KINDS:
         # A failed reauthorization leaves the previously active generation serving the cluster.
         return
-    if authority_failure and job.kind == "reconcile":
-        # Lost continuous authority must not make the cluster non-ACTIVE: reauthorization requires ACTIVE.
+    if job.kind == "reconcile" and (authority_failure or inconclusive):
+        # Lost authority, a temporary provider failure or a lost worker says nothing about the cluster.
         return
     cluster = await session.get(K3sCluster, job.cluster_id, with_for_update=True)
     if cluster is not None and cluster.project_id == job.project_id and cluster.deleted_at is None:
+        if job.kind == "reconcile":
+            if cluster.status != "ACTIVE":
+                # Never hide the reason of a failed create, scale, delete or rotation, or race a transition.
+                return
+            error = _RECONCILE_FAILED_REASON
         cluster.status = "ERROR"
         cluster.status_reason = error
         cluster.updated_at = _now()
@@ -633,7 +645,8 @@ async def _claim_one() -> tuple[str, int, str, str, str, dict] | None:
                 job.last_error = error
                 job.claimed_at = None
                 job.updated_at = now
-                await _mark_cluster_failed(session, job, error)
+                # A reconcile that lost its last worker never reached a conclusion.
+                await _mark_cluster_failed(session, job, error, inconclusive=True)
                 op_id = getattr(job, "operation_id", None)
                 if op_id:
                     op = await session.get(DroverOperation, op_id, with_for_update=True)
@@ -742,6 +755,7 @@ async def _complete(job_id: str, *, attempt: int) -> bool:
 
 async def _retry_or_fail(
     job_id: str, *, attempt: int, error: str, terminal: bool = False, authority_failure: bool = False,
+    inconclusive: bool = False,
 ) -> bool:
     """Retry replay-safe attempts; preserve authority failure semantics."""
     factory = get_session_factory()
@@ -773,7 +787,9 @@ async def _retry_or_fail(
 
         if terminal or job.attempts >= _MAX_ATTEMPTS:
             job.status = "failed"
-            await _mark_cluster_failed(session, job, clean_error, authority_failure=authority_failure)
+            await _mark_cluster_failed(
+                session, job, clean_error, authority_failure=authority_failure, inconclusive=inconclusive,
+            )
             if op:
                 op.status = "FAILED"
                 op.error = clean_error
@@ -904,7 +920,9 @@ async def process_one_job() -> bool:
         ):
             _log_job_completion(job_id, attempt, kind, "error")
     except Exception as exc:
-        if await _retry_or_fail(job_id, attempt=attempt, error=str(exc)):
+        if await _retry_or_fail(
+            job_id, attempt=attempt, error=str(exc), inconclusive=is_transient_provider_failure(exc),
+        ):
             _log_job_completion(job_id, attempt, kind, "error" if guard.started or attempt >= _MAX_ATTEMPTS else "retry")
     finally:
         guard.revoke()
