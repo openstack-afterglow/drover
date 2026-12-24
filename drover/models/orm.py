@@ -269,7 +269,7 @@ class DroverOperation(Base):
         Index("idx_drover_op_proj_idemp", "project_id", "idempotency_key", unique=True),
         CheckConstraint(
             "kind IN ('create', 'scale', 'nodegroup_reconcile', 'delete', 'rotate_certificates', 'reconcile', "
-            "'reauthorize')",
+            "'reauthorize', 'application_template')",
             name="ck_drover_op_kind",
         ),
         CheckConstraint(
@@ -395,3 +395,23 @@ class DroverClusterCredential(Base):
             "state IN ('staged', 'active', 'retiring', 'deleted')", name="ck_drover_cluster_cred_state"
         ),
     )
+
+
+class ApplicationInstallation(Base):
+    __tablename__ = "drover_application_installations"
+    __table_args__ = (Index("uq_application_cluster_template", "cluster_id", "template_id", unique=True),)
+
+    id: Mapped[str] = mapped_column(CHAR(36), primary_key=True)
+    cluster_id: Mapped[str] = mapped_column(ForeignKey("k3s_clusters.id", ondelete="CASCADE"))
+    template_id: Mapped[str] = mapped_column(VARCHAR(63))
+    template_version: Mapped[str] = mapped_column(VARCHAR(32))
+    state: Mapped[str] = mapped_column(VARCHAR(16))
+    action: Mapped[str] = mapped_column(VARCHAR(16))
+    step: Mapped[str] = mapped_column(VARCHAR(64))
+    error_code: Mapped[str | None] = mapped_column(VARCHAR(64))
+    operation_id: Mapped[str | None] = mapped_column(CHAR(36))
+    sealed_inputs: Mapped[str | None] = mapped_column(TEXT)
+    input_hash: Mapped[str | None] = mapped_column(VARCHAR(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)

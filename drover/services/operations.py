@@ -18,7 +18,7 @@ from drover.services.worker_ownership import checkpoint
 _logger = logging.getLogger("drover.operations")
 
 VALID_OP_KINDS = frozenset(
-    {"create", "scale", "nodegroup_reconcile", "delete", "rotate_certificates", "reconcile", "reauthorize"}
+    {"create", "scale", "nodegroup_reconcile", "delete", "rotate_certificates", "reconcile", "reauthorize", "application_template"}
 )
 
 VALID_OP_STATUSES = frozenset(

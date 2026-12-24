@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -16,6 +18,7 @@ from sqlalchemy import text
 
 from drover.api import (
     admin,
+    applications,
     authorization,
     callback,
     certificates,
@@ -128,6 +131,20 @@ async def k3s_api_error_handler(request: Request, exc: K3sApiError):
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError):
+    # FastAPI normally echoes invalid input; application requests can carry write-only data.
+    route = getattr(request.scope.get("route"), "name", None)
+    if route == "install_application" or (
+        route == "create_k3s_cluster_async" and (
+            (isinstance(exc.body, dict) and "application_template" in exc.body)
+            or any("application_template" in error["loc"] for error in exc.errors())
+        )
+    ):
+        return JSONResponse(status_code=422, content={"detail": "invalid_application_request"})
+    return await request_validation_exception_handler(request, exc)
+
+
 app.add_middleware(SlowAPIMiddleware)
 # Keep the socket peer intact for trusted client-IP resolution; Uvicorn parsing is disabled.
 app.add_middleware(TrustedProxySchemeMiddleware)
@@ -146,6 +163,7 @@ app.include_router(workloads.router, prefix="/v1/clusters", tags=["workloads"])
 app.include_router(nodegroups.router, prefix="/v1/clusters", tags=["nodegroups"])
 app.include_router(certificates.router, prefix="/v1/clusters", tags=["certificates"])
 app.include_router(shell.router, prefix="/v1/clusters", tags=["shell"])
+app.include_router(applications.router, prefix="/v1", tags=["application-templates"])
 app.include_router(templates.router, prefix="/v1/cluster-templates", tags=["templates"])
 app.include_router(operations.router, prefix="/v1/operations", tags=["operations"])
 app.include_router(admin.router, prefix="/v1/admin", tags=["admin"])

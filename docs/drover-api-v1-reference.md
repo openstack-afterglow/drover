@@ -418,6 +418,10 @@ spec:
 
 ---
 
+### 4.3 Application templates (`/v1/application-templates`)
+
+These are distinct from `/v1/cluster-templates`. List/get the source catalogue, or use `POST`, `GET`, and `DELETE /v1/clusters/{cluster_id}/applications/{template_id}` to install, inspect, or remove. `POST …/{template_id}/retry` retries a failed install or removal. Cluster creation may include `application_template` with `{id, inputs}`. See [request and response shapes, permissions, and lifecycle](application-templates.md#api). Write-only inputs are absent from status and operation events.
+
 ## 5. Kubernetes 리소스 프록시 API (Kubernetes Resources)
 
 Drover API는 K3s 클러스터 내부 Control Plane과 통신하여 테넌트용 K8s 리소스를 REST 프록시로 제공합니다.

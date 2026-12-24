@@ -18,9 +18,15 @@ from drover.policy import authorize, require_workload_access
 from drover.services import kube as k3s_kube
 from drover.services import store as k3s_cluster
 from drover.services.activity import rec
+from drover.services.application_catalogue import reserved_namespaces
 from drover.services.cache import invalidate
 
 router = APIRouter(dependencies=[Depends(require_workload_access)])
+
+
+def _check_namespace(namespace):
+    if namespace in reserved_namespaces():
+        raise HTTPException(status_code=404, detail="namespace_not_found")
 
 
 def _check_cluster(cluster):
@@ -37,6 +43,7 @@ async def list_secrets(
     project_id = conn._afterglow_project_id
     cluster = await k3s_cluster.get_cluster(project_id, cluster_id)
     _check_cluster(cluster)
+    _check_namespace(namespace)
     items = await k3s_kube.list_secrets(cluster_id, namespace, project_id=project_id)
     return [SecretInfo(**item) for item in items]
 
@@ -51,6 +58,7 @@ async def get_secret(
     project_id = conn._afterglow_project_id
     cluster = await k3s_cluster.get_cluster(project_id, cluster_id)
     _check_cluster(cluster)
+    _check_namespace(namespace)
     item = await k3s_kube.get_secret(cluster_id, namespace, name, project_id=project_id)
     return SecretInfo(**item)
 
@@ -68,6 +76,7 @@ async def create_secret(
         raise HTTPException(status_code=403, detail="Editors may only write Opaque workload secrets")
     cluster = await k3s_cluster.get_cluster(project_id, cluster_id)
     _check_cluster(cluster)
+    _check_namespace(namespace)
     item = await k3s_kube.create_secret(
         cluster_id,
         namespace,
@@ -105,6 +114,7 @@ async def update_secret(
         raise HTTPException(status_code=403, detail="Editors may only write Opaque workload secrets")
     cluster = await k3s_cluster.get_cluster(project_id, cluster_id)
     _check_cluster(cluster)
+    _check_namespace(namespace)
     item = await k3s_kube.update_secret(
         cluster_id,
         namespace,
@@ -139,6 +149,7 @@ async def delete_secret(
     project_id = conn._afterglow_project_id
     cluster = await k3s_cluster.get_cluster(project_id, cluster_id)
     _check_cluster(cluster)
+    _check_namespace(namespace)
     await k3s_kube.delete_secret(cluster_id, namespace, name, project_id=project_id)
     await invalidate(f"afterglow:k3s:{project_id}:cluster:{cluster_id}:secret:{namespace}")
     await rec(
