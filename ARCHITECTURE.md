@@ -102,6 +102,10 @@ graph LR
 
 ## Runtime flows
 
+### K3s guest bootstrap
+
+[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. No network pinning, callback trust, API/schema, or worker readiness transition changes. See the [operator guide](docs/k3s-node-bootstrap.md) and [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py).
+
 ### Cluster create → callback → ACTIVE
 
 1. `POST /v1/clusters/async`가 request hash와 선택적 `(project_id, Idempotency-Key)`를 확인한다. 정책·템플릿을 resolve하고 cluster를 기록한 뒤 caller token으로 operation trust와 generation 1의 restricted control/필요한 guest credentials를 만든다. credential generation과 trust/operation/create job을 durable transaction으로 연결한다. 미커밋 credential/trust는 caller token으로 회수 시도한다.
@@ -339,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "5712bbc899196514bcfba0f7b0cd4024952324ee1fe4289e3164398cbe7617cb",
-  "reviewed_at": "2026-12-24T12:48:51Z",
-  "summary": "Durable Helm application templates with a pinned GitHub Actions runner template"
+  "source_sha256": "ce02048f3b7ee5265d3f126991c9e0aba4ee9dbb6f7cf8565fe397e1ac019a68",
+  "reviewed_at": "2026-12-24T13:30:13Z",
+  "summary": "Helm application templates together with the shorter node bootstrap"
 }
 ```
 <!-- architecture-review:end -->

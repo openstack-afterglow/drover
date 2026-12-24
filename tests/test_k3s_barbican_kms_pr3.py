@@ -182,8 +182,8 @@ def test_drover_server_userdata_kms_enabled_orders_kms_before_drover_install():
         f"sock_wait={sock_wait_pos}, drover_install={drover_install_pos}"
     )
 
-    # podman 이 packages 에 포함되어 cloud-init 가 미리 install
-    assert "  - podman" in yaml_str, "podman 이 packages 에 포함되어야 함 (k3s containerd 의존성 제거)"
+    # The preflight obtains the KMS host tools before the plugin installer runs.
+    assert 0 <= yaml_str.find("ensure-packages.sh curl jq podman file") < install_kms_pos
 
 
 def test_drover_server_userdata_kms_disabled_uses_default_flow():
@@ -211,8 +211,7 @@ def test_drover_server_userdata_kms_disabled_uses_default_flow():
     assert "INSTALL_K3S_SKIP_START" not in yaml_str
     assert "install_kms.sh" not in yaml_str
     assert "barbican-kms.service" not in yaml_str
-    # KMS 비활성화 시 podman 도 packages 에 포함되지 않음
-    assert "  - podman" not in yaml_str
+    assert "ensure-packages.sh curl jq);" in yaml_str
 
 
 # ---------------------------------------------------------------------------

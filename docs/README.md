@@ -71,6 +71,8 @@ Drover는 OpenStack 환경에서 K3s Kubernetes 클러스터의 라이프사이�
    - root wheel·Kolla 이미지 태그와 미실행 빌드·배포 검증 경계
 ---
 
+**[K3s node bootstrap and VM image preparation](k3s-node-bootstrap.md):** Ubuntu patch baseline, verified K3s cache layout, and existing callback/readiness semantics.
+
 ## Drover 핵심 아키텍처 요약
 
 ```mermaid

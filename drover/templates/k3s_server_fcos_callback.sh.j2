@@ -18,11 +18,11 @@ fi
 log() { echo "[k3s-callback] $*" | tee -a /var/log/k3s-callback.log; }
 
 log "Waiting for k3s kubeconfig (up to 10 min)..."
-for i in $(seq 1 120); do
+for i in $(seq 1 600); do
   if [ -f /etc/rancher/k3s/k3s.yaml ]; then
     break
   fi
-  sleep 5
+  sleep 1
 done
 
 if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
@@ -36,13 +36,16 @@ fi
 # /livez 는 k8s 1.34부터 익명 요청에 401을 반환 — admin kubeconfig로 인증된 체크 사용
 log "Waiting for kube-apiserver /livez (up to 10 min)..."
 APISERVER_READY=0
-for i in $(seq 1 120); do
-  if kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=3s \
+deadline=$((SECONDS + 600))
+while (( (remaining = deadline - SECONDS) > 0 )); do
+  request_timeout=3
+  if (( remaining < request_timeout )); then request_timeout=$remaining; fi
+  if kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout="${request_timeout}s" \
       get --raw='/livez' >/dev/null 2>&1; then
     APISERVER_READY=1
     break
   fi
-  sleep 5
+  if (( SECONDS < deadline )); then sleep 1; fi
 done
 if [ "${APISERVER_READY}" -ne 1 ]; then
   log "ERROR: kube-apiserver /livez did not return OK after 10 min"
@@ -66,11 +69,11 @@ fi
 log "k3s restart count: ${K3S_RESTARTS} (threshold: ${RESTART_THRESHOLD}) — OK"
 
 log "Waiting for node-token (up to 5 min)..."
-for i in $(seq 1 60); do
+for i in $(seq 1 300); do
   if [ -f /var/lib/rancher/k3s/server/node-token ]; then
     break
   fi
-  sleep 5
+  sleep 1
 done
 
 {% if cloud_conf %}
