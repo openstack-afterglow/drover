@@ -104,7 +104,7 @@ graph LR
 
 ### K3s guest bootstrap
 
-[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. No network pinning, callback trust, API/schema, or worker readiness transition changes. See the [operator guide](docs/k3s-node-bootstrap.md) and [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py).
+[`cloudinit.py`](drover/services/cloudinit.py) renders Ubuntu cloud-init and FCOS Ignition. Ubuntu preflight only invokes APT for missing `curl`/`jq` (plus `podman`/`file` on Barbican KMS servers); patched images and normal OS maintenance replace incidental listed-package upgrades. Both OS paths can stage an exact-version, upstream-SHA-256-verified binary and airgap archive, otherwise retaining the verified upstream installer path. Server callback waits use 1 s polling with the existing 10/10/5 min budgets. All server bootstrap failure paths share one reporter (`_build_bootstrap_failure_reporter`): fixed error texts, JSON encoded at render time, and about 5 min of retries limited to requests that cannot have been processed, because `k3s_callback` consumes the token first and a reused token makes `fail_waiting_callback_operations` fail every waiting operation. The network pin waits up to 180 s for metadata without relaxed validation. Callback trust, API/schema and worker readiness transitions are unchanged. See the [operator guide](docs/k3s-node-bootstrap.md), [`test_k3s_bootstrap.py`](tests/test_k3s_bootstrap.py) and [`test_k3s_bootstrap_failure.py`](tests/test_k3s_bootstrap_failure.py).
 
 ### Cluster create → callback → ACTIVE
 
@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "415f58b13a0116bb8da9ed91683d733cbd3ea21ed6d503a535da6b96759f8fa3",
-  "reviewed_at": "2026-12-24T13:50:55Z",
-  "summary": "Kolla reconfigure applies pending migrations before starting containers"
+  "source_sha256": "ba5cea0e3a5cf1c1cea152ae0b1dc5f85d613544e533367da59e12149bef5b80",
+  "reviewed_at": "2026-12-24T16:00:46Z",
+  "summary": "Server bootstrap failure paths (cloudinit.py, k3s_server*.j2) share one reporter with bounded retries limited to unprocessed requests; network pin waits up to 180 s. No API, schema, callback authentication or topology change."
 }
 ```
 <!-- architecture-review:end -->

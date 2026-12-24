@@ -7,7 +7,6 @@ import json
 import os
 import shlex
 import subprocess
-import sys
 
 import pytest
 import yaml
@@ -45,7 +44,7 @@ def _check_scripts(files, runcmd):
         scripts["runcmd"] = "\n".join(runcmd)
         subprocess.run(["/bin/sh", "-n"], input=scripts["runcmd"], text=True, check=True)
         if "K3S_INSTALL" in scripts["runcmd"]:
-            scripts["server installer"] = scripts["runcmd"].split("|| exit 1\n", 1)[1].split("\nK3S_INSTALL", 1)[0]
+            scripts["server installer"] = scripts["runcmd"].split("<<'K3S_INSTALL'", 1)[1].split("\n", 1)[1].split("\nK3S_INSTALL", 1)[0]
     for name, script in scripts.items():
         result = subprocess.run(["/bin/bash", "-n"], input=script, text=True, capture_output=True)
         assert result.returncode == 0, (name, result.stderr)
@@ -142,34 +141,6 @@ fi
         assert trace.read_text().splitlines() == attempt * (1 if case == "install" else 2)
     assert result.returncode == (1 if case == "failure" else 0)
     assert result.stdout == ("required bootstrap commands unavailable after APT retry: jq\n" if case == "failure" else "")
-
-
-def test_server_reports_missing_tools_without_curl_or_jq(tmp_path):
-    _, runcmd = _unpack(_server())
-    ensure = _command(tmp_path, "ensure", "echo 'required bootstrap commands unavailable after APT retry: curl jq'; exit 1")
-    _command(tmp_path, "timeout", 'shift 3\nexec "$@"')
-    (tmp_path / "python3").symlink_to(sys.executable)
-    (tmp_path / "sitecustomize.py").write_text('''
-import contextlib
-import json
-import urllib.request
-
-@contextlib.contextmanager
-def urlopen(request, *, timeout):
-    print(json.dumps([request.full_url, request.get_header("Content-type"), timeout, json.loads(request.data)]))
-    yield
-
-urllib.request.urlopen = urlopen
-''')
-    result = subprocess.run(
-        ["/bin/sh"], input=runcmd[0].replace("/opt/k3s/ensure-packages.sh", shlex.quote(str(ensure))),
-        env=dict(os.environ, PATH=str(tmp_path), PYTHONPATH=str(tmp_path)), capture_output=True, text=True, timeout=5,
-    )
-    assert result.returncode == 1
-    assert json.loads(result.stdout) == [
-        "https://callback.example/v1/callback", "application/json", 30,
-        {"token": "test-only", "success": False, "error": "required bootstrap commands unavailable after APT retry: curl jq"},
-    ]
 
 
 @pytest.mark.parametrize("machine,arch,binary", [("x86_64", "amd64", "k3s"), ("aarch64", "arm64", "k3s-arm64")])
