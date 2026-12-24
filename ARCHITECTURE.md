@@ -339,9 +339,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "da83f46fd0afc0ab96eb9412a82d11446e863a696003be30b369080306894287",
-  "reviewed_at": "2026-12-24T12:20:09Z",
-  "summary": "Ubuntu command preflight, upstream-verified K3s guest cache on Ubuntu and FCOS, and server callback polling; guest bootstrap only, no API, schema, network pinning, callback auth or readiness contract changes."
+  "source_sha256": "dfd1a64b9894a690f8acfa9eacd4dc65757d20503b03daaedd7692441bcc6f48",
+  "reviewed_at": "2026-12-24T12:34:09Z",
+  "summary": "Guest bootstrap skips satisfied packages and verifies cached k3s assets"
 }
 ```
 <!-- architecture-review:end -->

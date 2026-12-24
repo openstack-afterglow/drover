@@ -450,6 +450,23 @@ async def recover_expired_callback_operations(timeout_seconds: int = 1800) -> li
         for op in expired_ops:
             await checkpoint()
             now = _now()
+            cluster = await session.get(K3sCluster, op.cluster_id, with_for_update=True)
+            if cluster is not None and cluster.project_id == op.project_id and cluster.deleted_at is not None:
+                # Deleted while waiting: there is nothing to fail or roll back.
+                reason = "Target cluster was deleted before the operation completed"
+                op.status = "CANCELLED"
+                op.error = reason
+                op.finished_at = now
+                await _append_event_impl(
+                    session, op.id, phase="deleted_cluster_recovered", message=reason,
+                    payload_json={
+                        "cluster_id": op.cluster_id, "project_id": op.project_id,
+                        "previous_status": "WAITING_CALLBACK", "status": "CANCELLED",
+                    },
+                )
+                recovered_op_ids.append(op.id)
+                continue
+
             op.status = "FAILED"
             op.error = "Cloud-init callback timed out"
             op.finished_at = now
@@ -462,7 +479,6 @@ async def recover_expired_callback_operations(timeout_seconds: int = 1800) -> li
                 payload_json={"timeout_seconds": timeout_seconds, "cluster_id": op.cluster_id},
             )
 
-            cluster = await session.get(K3sCluster, op.cluster_id, with_for_update=True)
             await checkpoint()
             if cluster is not None and cluster.project_id == op.project_id:
                 cluster.status = "ERROR"
