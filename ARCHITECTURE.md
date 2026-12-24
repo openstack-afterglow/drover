@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "bde7a1633d80df11939ed1f16925a02744e1167c085f37457c18141f6b76ffbd",
+  "source_sha256": "b2c9b6d93a83424a54b1e8cf1671067f2c564ab839c71362302aac76aa7eb097",
   "reviewed_at": "2026-12-24T13:32:40Z",
-  "summary": "0.4.21: application templates, guest egress deny list in the Kolla role, shorter bootstrap; migration 006"
+  "summary": "0.4.21 role pins its implementation commit"
 }
 ```
 <!-- architecture-review:end -->
