@@ -62,6 +62,7 @@ operation_trust_min_remaining_seconds = {{ drover_operation_trust_min_remaining_
 delegated_required_roles = {{ drover_delegated_required_roles | tojson }}
 delegated_optional_roles = {{ drover_delegated_optional_roles | tojson }}
 guest_rollout_timeout_seconds = {{ drover_guest_rollout_timeout_seconds }}
+application_egress_deny_cidrs = {{ drover_application_egress_deny_cidrs | tojson }}
 stampede_enabled = {{ drover_stampede_enabled | bool | lower }}
 stampede_interval = {{ drover_stampede_interval }}
 stampede_scale_down_threshold = {{ drover_stampede_scale_down_threshold }}

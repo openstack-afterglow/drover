@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "ce02048f3b7ee5265d3f126991c9e0aba4ee9dbb6f7cf8565fe397e1ac019a68",
-  "reviewed_at": "2026-12-24T13:30:13Z",
-  "summary": "Helm application templates together with the shorter node bootstrap"
+  "source_sha256": "bde7a1633d80df11939ed1f16925a02744e1167c085f37457c18141f6b76ffbd",
+  "reviewed_at": "2026-12-24T13:32:40Z",
+  "summary": "0.4.21: application templates, guest egress deny list in the Kolla role, shorter bootstrap; migration 006"
 }
 ```
 <!-- architecture-review:end -->

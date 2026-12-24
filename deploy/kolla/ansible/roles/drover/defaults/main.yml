@@ -2,7 +2,7 @@
 # Drover kolla role defaults
 
 drover_image_namespace: "ghcr.io/openstack-afterglow"
-drover_image_tag: "0.4.20"
+drover_image_tag: "0.4.21"
 drover_api_image: "{{ drover_image_namespace }}/drover-api"
 drover_worker_image: "{{ drover_image_namespace }}/drover-worker"
 
@@ -111,6 +111,9 @@ drover_operation_trust_min_remaining_seconds: 300
 drover_delegated_required_roles: ["member"]
 drover_delegated_optional_roles: ["load-balancer_member"]
 drover_guest_rollout_timeout_seconds: 600
+# Public CIDRs of this cloud that application templates (for example CI runners) must not reach.
+# Private and link-local ranges are always denied.
+drover_application_egress_deny_cidrs: []
 
 drover_stampede_enabled: true
 drover_stampede_interval: 60
