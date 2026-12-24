@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import InterfaceError, OperationalError
 from starlette.requests import Request
 
+from drover.api.applications import prepare_for_creation
 from drover.auth import CacheMode, cache_mode, get_os_conn, get_token_info
 from drover.config import get_settings
 from drover.db import is_db_available, is_db_configured, mark_db_unhealthy
@@ -44,10 +45,11 @@ from drover.models.schemas import (
     StampedeStatusResponse,
 )
 from drover.policy import authorize
+from drover.services import application_installations, nova, operations, resource_policies
 from drover.services import jobs as _jobs
-from drover.services import nova, operations, resource_policies
 from drover.services import store as k3s_cluster
 from drover.services.activity import rec
+from drover.services.application_catalogue import input_hash
 from drover.services.cache import cached_call, invalidate, ttl_normal
 from drover.services.cache import invalidation as cache_invalidation
 from drover.services.cache import keys as cache_keys
@@ -269,6 +271,12 @@ def compute_request_hash(req: CreateK3sClusterRequest) -> str:
     # An unset profile must not change the hash of requests made before the field existed (idempotent replay).
     if data.get("profile") is None:
         data.pop("profile", None)
+    if req.application_template is None:
+        data.pop("application_template", None)
+    else:
+        data["application_template"] = {
+            "id": req.application_template.id, "input_hash": input_hash(req.application_template.inputs),
+        }
     canonical_json = json.dumps(data, sort_keys=True)
     return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
@@ -501,6 +509,9 @@ async def create_k3s_cluster_async(
         # Node SSH can read the stored K3s administrator certificate/key.
         authorize("drover:access:admin", {"project_id": project_id}, token_info)
 
+    if req.application_template:
+        authorize("drover:clusters:scale", {"project_id": project_id}, token_info)
+
     idempotency_key = request.headers.get("idempotency-key") or request.headers.get("Idempotency-Key")
     req_hash = compute_request_hash(req)
 
@@ -535,6 +546,10 @@ async def create_k3s_cluster_async(
             if req.os_type == "ubuntu" and _tmpl.get("os_type") and _tmpl["os_type"] != "ubuntu":
                 req = req.model_copy(update={"os_type": _tmpl["os_type"]})
             template_default_image_id = _tmpl.get("default_image_id") or None
+
+        app_spec = prepare_for_creation(
+            req.application_template, servers=req.master_count, agents=req.agent_count,
+        ) if req.application_template else None
 
         from drover.services.resource_policies import validate_existing_selection
         from drover.services.resource_policy_store import (
@@ -781,6 +796,10 @@ async def create_k3s_cluster_async(
                         session=session,
                         delegation=admitted,
                     )
+                    if app_spec:
+                        await application_installations.admit_install(
+                            session, cluster_id, project_id, *app_spec, request_id=request_id,
+                        )
             except BaseException:
                 await cluster_authority.discard_issued(conn, issued)
                 raise

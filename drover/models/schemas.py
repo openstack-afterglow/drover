@@ -73,7 +73,14 @@ class K3sProgressMessage(BaseModel):
     elapsed_seconds: float | None = None
 
 
+class ApplicationTemplateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=63)
+    inputs: dict = Field(repr=False)
+
+
 class CreateK3sClusterRequest(BaseModel):
+    application_template: ApplicationTemplateRequest | None = Field(default=None, repr=False)
     name: str = ""
     agent_count: int = Field(default=1, ge=0, le=10)
     agent_flavor_id: str | None = None

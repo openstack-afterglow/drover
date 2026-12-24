@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 
 from drover.crypto import decrypt_kubeconfig, decrypt_node_token, encrypt_kubeconfig, encrypt_node_token
 from drover.db import get_session_factory, is_db_available, is_db_configured
-from drover.models.orm import K3sAgentVM, K3sCluster
+from drover.models.orm import ApplicationInstallation, K3sAgentVM, K3sCluster
 
 _logger = logging.getLogger(__name__)
 
@@ -368,6 +368,11 @@ async def delete_cluster_record(
         cluster.deleted_by_user_id = user_id
         cluster.deleted_reason = reason
         cluster.updated_at = datetime.now(UTC)
+        await session.execute(
+            ApplicationInstallation.__table__.update()
+            .where(ApplicationInstallation.cluster_id == cluster_id)
+            .values(sealed_inputs=None, input_hash=None)
+        )
         await session.commit()
 
 

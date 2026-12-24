@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import tomllib
@@ -167,6 +168,7 @@ def _load_toml() -> dict:
         "drover_delegated_required_roles": drover.get("delegated_required_roles", ["member"]),
         "drover_delegated_optional_roles": drover.get("delegated_optional_roles", ["load-balancer_member"]),
         "drover_guest_rollout_timeout_seconds": drover.get("guest_rollout_timeout_seconds", 600),
+        "drover_application_egress_deny_cidrs": drover.get("application_egress_deny_cidrs", []),
         "k3s_health_interval": drover.get("k3s_health_interval", drover.get("health_interval", 180)),
         "drover_stampede_enabled": drover.get("stampede_enabled", True),
         "drover_stampede_interval": drover.get("stampede_interval", 60),
@@ -271,6 +273,13 @@ class Settings(BaseSettings):
     drover_delegated_required_roles: list[str] = ["member"]
     drover_delegated_optional_roles: list[str] = ["load-balancer_member"]
     drover_guest_rollout_timeout_seconds: int = Field(default=600, ge=60, le=3600)
+    drover_application_egress_deny_cidrs: list[str] = Field(default_factory=list)
+
+    @field_validator("drover_application_egress_deny_cidrs")
+    @classmethod
+    def validate_application_egress_cidrs(cls, values: list[str]) -> list[str]:
+        return [str(ipaddress.ip_network(value, strict=False)) for value in values]
+
     k3s_health_interval: int = 180
     drover_stampede_enabled: bool = True
     drover_stampede_interval: int = Field(default=60, ge=10)

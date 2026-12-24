@@ -50,3 +50,11 @@ def encrypt_app_credential_secret(plaintext: str) -> str:
 
 def decrypt_app_credential_secret(ciphertext: str) -> str:
     return aesgcm.decrypt(_get_key(), _DOMAIN_CLUSTER_APP_CREDENTIAL, ciphertext)
+
+
+def encrypt_application_inputs(plaintext: str) -> str:
+    return aesgcm.encrypt(_get_key(), b"application-inputs", plaintext)
+
+
+def decrypt_application_inputs(ciphertext: str) -> str:
+    return aesgcm.decrypt(_get_key(), b"application-inputs", ciphertext)

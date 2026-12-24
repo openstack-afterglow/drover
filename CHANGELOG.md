@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.21 — application templates and shorter node bootstrap
+
+### 한국어
+
+- 상태: **미배포**.
+- 추가: Helm 애플리케이션 템플릿과 첫 템플릿 `github-actions`([문서](docs/application-templates.md)). worker 이미지에 Helm 3.20.2가 들어간다.
+- 변경: 필요한 명령이 이미 있으면 노드 부팅 중 APT를 건너뛴다. `curl`·`jq` 보안 업데이트는 이미지 갱신으로 해야 한다([안내](docs/k3s-node-bootstrap.md)).
+- 수정: 생성 중 삭제한 클러스터가 완료 신호 시간 초과로 `ERROR`가 되지 않는다.
+- 영향: DB migration `006_application_installations`가 필요하다. 클라우드의 공인 대역은 `drover_application_egress_deny_cidrs`로 막아야 한다.
+
+### English
+
+- Status: **not deployed**.
+- Added: Helm application templates and the first one, `github-actions` ([documentation](docs/application-templates.md)). The worker image contains Helm 3.20.2.
+- Changed: node bootstrap skips APT when the required commands exist. Security updates for `curl` and `jq` must come from refreshed images ([guide](docs/k3s-node-bootstrap.md)).
+- Fixed: a cluster deleted while being created no longer becomes `ERROR` when its callback times out.
+- Impact: requires database migration `006_application_installations`. Block the cloud's own public ranges with `drover_application_egress_deny_cidrs`.
+
 ## 0.4.20 — sandbox-ready cluster profile and sandbox connection
 
 ### 한국어

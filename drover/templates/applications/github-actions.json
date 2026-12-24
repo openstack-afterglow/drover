@@ -1,0 +1,154 @@
+{
+  "id": "github-actions",
+  "version": "1.0.0",
+  "title_key": "applications.github_actions.title",
+  "description_key": "applications.github_actions.description",
+  "minimum": {
+    "servers": 1,
+    "agents": 0,
+    "server_cpu": 2,
+    "server_memory_mib": 2048,
+    "agent_cpu": 2,
+    "agent_memory_mib": 2048
+  },
+  "k3s": {
+    "network_policy": true
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "organization_url",
+      "runner_group",
+      "scale_set_name",
+      "max_runners",
+      "container_mode",
+      "github_app_id",
+      "github_app_installation_id",
+      "github_app_private_key"
+    ],
+    "properties": {
+      "organization_url": {
+        "type": "string",
+        "pattern": "^https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/?(?![\\s\\S])",
+        "maxLength": 60
+      },
+      "runner_group": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}(?![\\s\\S])"
+      },
+      "scale_set_name": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([a-z0-9-]{0,43}[a-z0-9])?(?![\\s\\S])"
+      },
+      "min_runners": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "default": 0
+      },
+      "max_runners": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "container_mode": {
+        "type": "string",
+        "enum": [
+          "none",
+          "dind"
+        ]
+      },
+      "github_app_id": {
+        "type": "string",
+        "pattern": "^[0-9]{1,20}$",
+        "writeOnly": true
+      },
+      "github_app_installation_id": {
+        "type": "string",
+        "pattern": "^[0-9]{1,20}$",
+        "writeOnly": true
+      },
+      "github_app_private_key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 16384,
+        "writeOnly": true,
+        "pattern": "^[\\x20-\\x7E\\r\\n]+(?![\\s\\S])"
+      }
+    }
+  },
+  "charts": [
+    {
+      "id": "arc-controller",
+      "namespace": "drover-arc-system",
+      "source": "oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller",
+      "version": "0.15.1",
+      "digest": "sha256:c2497a6dedaaa723322abfe9ea2f5a81b9b8fbb90b38e45d7835b6c7629a3aae",
+      "defaults": {
+        "fullnameOverride": "arc-controller",
+        "flags": {
+          "watchSingleNamespace": "drover-arc-runners",
+          "logLevel": "warn"
+        }
+      },
+      "input_mapping": {}
+    },
+    {
+      "id": "arc-runners",
+      "namespace": "drover-arc-runners",
+      "source": "oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set",
+      "version": "0.15.1",
+      "digest": "sha256:2ae7e43db61047aa3c4182e73c8f58ace35e796fa07d41b64fb3c39e81e1f365",
+      "defaults": {
+        "githubConfigSecret": "arc-app-auth",
+        "controllerServiceAccount": {
+          "namespace": "drover-arc-system",
+          "name": "arc-controller"
+        }
+      },
+      "input_mapping": {
+        "organization_url": "githubConfigUrl",
+        "runner_group": "runnerGroup",
+        "scale_set_name": "runnerScaleSetName",
+        "min_runners": "minRunners",
+        "max_runners": "maxRunners",
+        "container_mode": "containerMode.type"
+      }
+    }
+  ],
+  "health": [
+    {
+      "type": "deployment",
+      "name": "arc-controller",
+      "namespace": "drover-arc-system"
+    },
+    {
+      "type": "crd",
+      "name": "autoscalinglisteners.actions.github.com"
+    },
+    {
+      "type": "crd",
+      "name": "autoscalingrunnersets.actions.github.com"
+    },
+    {
+      "type": "crd",
+      "name": "ephemeralrunners.actions.github.com"
+    },
+    {
+      "type": "crd",
+      "name": "ephemeralrunnersets.actions.github.com"
+    },
+    {
+      "type": "listener",
+      "namespace": "drover-arc-system",
+      "selector": "app.kubernetes.io/component=runner-scale-set-listener,actions.github.com/scale-set-namespace=drover-arc-runners"
+    }
+  ],
+  "removal_order": [
+    "arc-runners",
+    "arc-controller"
+  ]
+}

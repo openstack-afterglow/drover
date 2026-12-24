@@ -15,8 +15,8 @@ from sqlalchemy.orm import aliased
 from drover.db import get_session_factory
 from drover.logging import safe_metadata
 from drover.models.orm import DroverJob, DroverOperation, K3sCluster, K3sNodegroup, K3sNodegroupVM
+from drover.services import application_installations, execution, execution_safety, operations, worker_ownership
 from drover.services import delegation as _delegation
-from drover.services import execution, execution_safety, operations, worker_ownership
 from drover.services.delegation import AdmittedDelegation
 from drover.services.neutron import SecurityGroupQuotaExceeded, SecurityGroupQuotaUnavailable
 
@@ -25,6 +25,7 @@ _LEASE_SECONDS = 900
 _MAX_ATTEMPTS = 3
 _EXECUTION_START = "_drover_execution_started"
 _BATCH_SIZE = 5
+_APPLICATION_JOB = application_installations.JOB_KIND
 _SUPPORTED_KINDS = frozenset(
     {
         "create",
@@ -37,6 +38,7 @@ _SUPPORTED_KINDS = frozenset(
         "rotate_certificates",
         "reconcile",
         "reauthorize",
+        _APPLICATION_JOB,
     }
 )
 
@@ -51,6 +53,7 @@ JOB_TO_OP_KIND = {
     "rotate_certificates": "rotate_certificates",
     "reconcile": "reconcile",
     "reauthorize": "reauthorize",
+    _APPLICATION_JOB: _APPLICATION_JOB,
 }
 
 # Job kinds that must run under an admitted operation delegation versus cluster resource authority.
@@ -302,6 +305,12 @@ async def _dispatch_job(
 ) -> None:
     from drover.services import autoscale, deletion, provisioner
 
+    if kind == _APPLICATION_JOB:
+        from drover.services.application_worker import execute
+
+        await execute(cluster_id, project_id, payload["installation_id"], operation_id)
+        return
+
     if kind == "create":
         await provisioner.create_cluster_job(project_id, cluster_id, payload, operation_id=operation_id)
     elif kind == "bootstrap_ha":
@@ -447,6 +456,9 @@ async def _settle_stampede_job(session: AsyncSession, job: DroverJob, error: str
 
 
 async def _mark_cluster_failed(session, job: DroverJob, error: str, *, authority_failure: bool = False) -> None:
+    if job.kind == _APPLICATION_JOB:
+        await application_installations.mark_failed(session, job, error)
+        return
     if job.kind in {"stampede_provision", "nodegroup_reconcile"}:
         await _settle_stampede_job(session, job, error)
         return
@@ -499,6 +511,8 @@ async def _execution_checkpoint(
         cluster = await active_session.get(K3sCluster, cluster_id, with_for_update=locking, populate_existing=True)
         if cluster is None or cluster.project_id != project_id or cluster.deleted_at is not None:
             raise execution_safety.OwnershipLost("SQL job cluster no longer authorizes dispatch")
+        if mutation and kind == _APPLICATION_JOB and cluster.status != "ACTIVE":
+            raise execution_safety.OwnershipLost("cluster_not_active")
         if mutation and kind == "reconcile":
             raise execution_safety.OwnershipLost("Read-only reconciliation cannot dispatch a mutation")
         op_id = getattr(job, "operation_id", None)
@@ -556,6 +570,14 @@ async def _claim_one() -> tuple[str, int, str, str, str, dict] | None:
                             & DroverJob.claimed_at.is_not(None)
                             & (DroverJob.claimed_at < stale_before),
                         ),
+                        or_(
+                            DroverJob.kind != _APPLICATION_JOB,
+                            ~exists(select(K3sCluster.id).where(
+                                K3sCluster.id == DroverJob.cluster_id,
+                                K3sCluster.deleted_at.is_(None),
+                                K3sCluster.status.in_(application_installations.PROVISIONING_STATES),
+                            )),
+                        ),
                         ~exists(
                             select(active_job.id).where(
                                 active_job.cluster_id == DroverJob.cluster_id,
@@ -596,12 +618,17 @@ async def _claim_one() -> tuple[str, int, str, str, str, dict] | None:
             ).scalar_one_or_none()
             if active_other is not None:
                 return None
-            ambiguous = _mutation_started(job) or (job.status == "running" and job.kind != "reconcile")
+            # Guest-only application jobs reconcile real releases and idempotent API objects on replay.
+            ambiguous = job.kind != _APPLICATION_JOB and (
+                _mutation_started(job) or (job.status == "running" and job.kind != "reconcile")
+            )
             if ambiguous or job.attempts >= _MAX_ATTEMPTS:
                 error = (
                     "Mutation execution outcome is uncertain; automatic replay is disabled"
                     if ambiguous else job.last_error or "Drover job retry limit exceeded"
                 )
+                if job.kind == _APPLICATION_JOB:
+                    error = job.last_error or "application_attempts_exhausted"
                 job.status = "failed"
                 job.last_error = error
                 job.claimed_at = None
@@ -638,6 +665,8 @@ async def _claim_one() -> tuple[str, int, str, str, str, dict] | None:
                         op.started_at = now
             payload = dict(job.payload_json or {})
             payload.pop(_EXECUTION_START, None)
+            if job.kind == _APPLICATION_JOB:
+                job.payload_json = dict(payload)
             payload.pop("_delegation_id", None)
             payload.pop("_operation_id", None)
             if getattr(job, "operation_id", None):
@@ -668,6 +697,11 @@ async def _complete(job_id: str, *, attempt: int) -> bool:
         job.last_error = None
         job.updated_at = _now()
         await _settle_stampede_job(session, job)
+        if job.kind == _APPLICATION_JOB:
+            cluster = await session.get(K3sCluster, job.cluster_id, with_for_update=True)
+            if cluster is None or cluster.project_id != job.project_id or cluster.deleted_at is not None or cluster.status != "ACTIVE":
+                raise execution_safety.OwnershipLost("cluster_not_active")
+            await application_installations.finish(session, job)
 
         op_id = getattr(job, "operation_id", None)
         if op_id:
@@ -709,7 +743,7 @@ async def _complete(job_id: str, *, attempt: int) -> bool:
 async def _retry_or_fail(
     job_id: str, *, attempt: int, error: str, terminal: bool = False, authority_failure: bool = False,
 ) -> bool:
-    """Retry only attempts without a mutation boundary; preserve authority failure semantics."""
+    """Retry replay-safe attempts; preserve authority failure semantics."""
     factory = get_session_factory()
     if factory is None:
         return False
@@ -718,7 +752,10 @@ async def _retry_or_fail(
         job = await session.get(DroverJob, job_id, with_for_update=True)
         if job is None or job.status != "running" or job.attempts != attempt:
             return False
-        mutation_started = _mutation_started(job)
+        application_job = getattr(job, "kind", None) == _APPLICATION_JOB
+        if application_job and clean_error not in application_installations.SAFE_ERRORS:
+            clean_error = "application_execution_failed"
+        mutation_started = not application_job and _mutation_started(job)
         if mutation_started:
             clean_error = (
                 "Mutation outcome may be uncertain; automatic replay disabled; inspect provider resources before "
@@ -892,7 +929,10 @@ async def process_one_job() -> bool:
             if cancelled:
                 # Keep the SQL lease nonclaimable until real SDK work drains.
                 # Only then may a pre-send cancellation be safely retried.
-                await _retry_or_fail(job_id, attempt=attempt, error="Execution cancelled")
+                await _retry_or_fail(
+                    job_id, attempt=attempt,
+                    error="application_execution_cancelled" if kind == _APPLICATION_JOB else "Execution cancelled",
+                )
         finally:
             guard.close()
     if propagate_cancel:

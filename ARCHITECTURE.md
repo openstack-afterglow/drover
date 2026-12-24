@@ -12,6 +12,10 @@ Drover는 OpenStack 프로젝트 단위로 K3s 클러스터와 노드그룹의 �
 
 1분 요약: FastAPI API가 MariaDB에 cluster/operation/job을 함께 기록하고, 독립 Worker들이 SQL lease를 얻어 OpenStack 작업을 실행한다. Redis server-time membership은 Worker의 discovery/recovery/reconciliation/delegation 역할과 health/Stampede target 소유권을 분배한다. DB job consumer는 Redis leader 아래로 이동하지 않는다. 서버 VM의 일회성 cloud-init callback은 K3s bootstrap 결과를 전달하고, Worker가 agent/HA 후속 작업을 수행한다. MariaDB는 내구성 상태와 queue의 정본이며 Redis는 credential 없는 임시 ownership·callback token·짧은 상태/헬스 캐시·stampede 이벤트 같은 보조 저장소다.
 
+### Application templates
+
+[Application templates](docs/application-templates.md) are separate from administrator cluster defaults. `drover/api/applications.py` and the optional create admission in `drover/api/clusters.py` record installation intent and a durable `application_template` operation/job. [Migration 006](drover/migrations/006_application_installations.sql) adds fenced installation status, sealed inputs, and an operation kind. `drover/services/jobs.py` gates access on `ACTIVE` and only allows automatic mutation replay for the application path because `drover/services/application_worker.py` and `application_helm.py` reconcile actual Kubernetes objects and Helm release state. SQL commits final installation and operation state together. The worker image pins Helm; the source catalogue in `drover/templates/applications/` pins OCI artifacts. The ARC runner and controller namespaces have explicit k3s-enforced egress policies; worker-only Secret writes and guest RBAC remain distinct. No certificate rotation or cluster-default template behavior changes.
+
 ### Durable tenant delete SSE 0.4.19
 
 Afterglow's existing tenant delete buttons call `POST /v1/clusters/{id}/delete-async`. This route now atomically enqueues/reuses the requester-trusted durable delete job and sets `DELETING`, then streams persisted operation events. Disconnect/reconnect no longer owns or cancels cleanup; the worker continues and the same route replays event history. The caller-owned credential retirement remains an admission-side attempt. No API path, guest/runtime behavior, or schema changes.
@@ -339,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "dfd1a64b9894a690f8acfa9eacd4dc65757d20503b03daaedd7692441bcc6f48",
-  "reviewed_at": "2026-12-24T12:34:09Z",
-  "summary": "Guest bootstrap skips satisfied packages and verifies cached k3s assets"
+  "source_sha256": "b2c9b6d93a83424a54b1e8cf1671067f2c564ab839c71362302aac76aa7eb097",
+  "reviewed_at": "2026-12-24T13:32:40Z",
+  "summary": "0.4.21 role pins its implementation commit"
 }
 ```
 <!-- architecture-review:end -->

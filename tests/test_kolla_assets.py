@@ -102,6 +102,8 @@ def test_api_image_preserves_socket_peer():
     assert "--forwarded-allow-ips" not in command
     template = (ROLE_DIR / "templates" / "drover.conf.j2").read_text(encoding="utf-8")
     assert 'trusted_proxies = "{{ drover_trusted_proxies }}"' in template
+    assert defaults["drover_application_egress_deny_cidrs"] == []
+    assert "application_egress_deny_cidrs = {{ drover_application_egress_deny_cidrs | tojson }}" in template
 
 
 def test_action_dispatch_and_ordering():
