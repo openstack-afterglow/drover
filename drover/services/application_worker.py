@@ -56,8 +56,22 @@ def _network_policy(namespace, extra_deny, api_peers=()):
     }
 
 
-def _condition(resource, name):
-    return any(c["type"] == name and c["status"] == "True" for c in resource.get("status", {}).get("conditions", ()))
+def _condition(resource, name, *, current=False):
+    status = resource.get("status", {})
+    generation = resource["metadata"].get("generation") if current else None
+    return any(c["type"] == name and c["status"] == "True" and (
+        generation is None or c.get("observedGeneration", status.get("observedGeneration")) == generation
+    ) for c in status.get("conditions", ()))
+
+
+def _ready_pod(pod):
+    return (not pod["metadata"].get("deletionTimestamp") and pod.get("status", {}).get("phase") == "Running"
+            and _condition(pod, "Ready"))
+
+
+def _namespaced(path, namespace):
+    base, resource = path.rsplit("/", 1)
+    return f"{base}/namespaces/{namespace}/{resource}" if namespace else path
 
 
 def _memory_mib(quantity):
@@ -101,10 +115,11 @@ class Guest:
         await self.request("PATCH", path, accepted=(200, 201), params={"fieldManager": "drover-applications"},
                            content=json.dumps(resource), headers={"Content-Type": "application/apply-patch+yaml"})
 
-    async def delete(self, path, uid=None):
-        await self.request("DELETE", path, accepted=(200, 202, 404), **(
-            {"json": {"preconditions": {"uid": uid}}} if uid else {}
-        ))
+    async def delete(self, path, uid, *, foreground=False):
+        options = {"preconditions": {"uid": uid}}
+        if foreground:
+            options["propagationPolicy"] = "Foreground"
+        await self.request("DELETE", path, accepted=(200, 202, 404), json=options)
 
     async def verify_size(self, minimum):
         await self.request("GET", "/readyz")
@@ -141,14 +156,120 @@ class Guest:
             item = await self.get(f"/apis/apps/v1/namespaces/{probe['namespace']}/deployments/{probe['name']}", missing=True)
             return bool(item and _condition(item, "Available") and
                         item["status"].get("observedGeneration", 0) >= item["metadata"]["generation"])
+        if kind == "statefulset":
+            item = await self.get(f"/apis/apps/v1/namespaces/{probe['namespace']}/statefulsets/{probe['name']}", missing=True)
+            if not item or item["metadata"].get("deletionTimestamp"):
+                return False
+            status = item.get("status", {})
+            return (status.get("observedGeneration") == item["metadata"]["generation"]
+                    and status.get("readyReplicas", 0) >= item["spec"].get("replicas", 1) > 0
+                    and status.get("currentRevision") == status.get("updateRevision"))
         if kind == "crd":
             item = await self.get(f"/apis/apiextensions.k8s.io/v1/customresourcedefinitions/{probe['name']}", missing=True)
             return bool(item and _condition(item, "Established"))
         if kind == "listener":
-            items = await self.get(f"/api/v1/namespaces/{probe['namespace']}/pods", params={"labelSelector": probe["selector"]})
-            return any(not p["metadata"].get("deletionTimestamp") and p["status"].get("phase") == "Running"
-                       and _condition(p, "Ready") for p in items["items"])
+            return any(map(_ready_pod, await self.pods(probe["namespace"], probe["selector"])))
+        if kind in {"condition", "ray_cluster", "slurm_nodes"}:
+            path = _namespaced(probe["path"], probe.get("namespace"))
+            item = await self.get(f"{path}/{probe['name']}", missing=True)
+            if not item or item["metadata"].get("deletionTimestamp"):
+                return False
+            if kind == "condition":
+                return _condition(item, probe["condition"], current=True)
+            status = item.get("status", {})
+            if status.get("observedGeneration") != item["metadata"]["generation"]:
+                return False
+            if kind == "slurm_nodes":
+                desired = item["spec"].get("replicas", 1)
+                return (desired > 0 and min(status.get("readyReplicas", 0), status.get("updatedReplicas", 0),
+                           status.get("slurmIdle", 0) + status.get("slurmAllocated", 0)) >= desired)
+            # Provisioned is sticky in KubeRay; require live head and worker readiness as well.
+            desired = sum(group.get("replicas", 1) for group in item["spec"].get("workerGroupSpecs", []))
+            if not (_condition(item, "RayClusterProvisioned") and _condition(item, "HeadPodReady")
+                    and status.get("availableWorkerReplicas", 0) >= desired):
+                return False
+            pods = await self.pods(probe["namespace"], f"ray.io/cluster={probe['name']}")
+            uid = item["metadata"]["uid"]
+            roles = [p["metadata"].get("labels", {}).get("ray.io/node-type") for p in pods if _ready_pod(p)
+                     and any(ref["uid"] == uid for ref in p["metadata"].get("ownerReferences", []))]
+            return roles.count("head") == 1 and roles.count("worker") >= desired
+        if kind == "argocd_reconcile":
+            # An Application naming a missing project makes the controller report a status without any
+            # repository access or deployment. The object is removed as soon as the controller answers.
+            path = f"/apis/argoproj.io/v1alpha1/namespaces/{probe['namespace']}/applications/drover-health-check"
+            await self.apply(path, {
+                "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+                "metadata": {"name": "drover-health-check", "namespace": probe["namespace"], "labels": {OWNER: "health-check"}},
+                "spec": {
+                    "project": "drover-health-check-missing",
+                    "source": {"repoURL": "https://example.invalid/none.git", "path": "."},
+                    "destination": {"server": "https://kubernetes.default.svc", "namespace": probe["namespace"]},
+                },
+            })
+            item = await self.get(path, missing=True)
+            if not item or not any(c["type"] == "InvalidSpecError" for c in item.get("status", {}).get("conditions", ())):
+                return False
+            await self.delete(path, item["metadata"]["uid"])
+            return True
+        if kind == "admission":
+            # A fail-closed server-side dry run exercises the API server -> webhook TLS path.
+            path = _namespaced(probe["path"], probe.get("namespace"))
+            response = await self.request("POST", path, accepted=(201, 400, 403, 404, 422, 500, 503),
+                                          params={"dryRun": "All"}, json=probe["object"])
+            if webhook := probe.get("denied_by"):
+                # A schema error or a failed webhook call is not evidence of reachability.
+                return response.status_code in (400, 403, 422) and response.json().get("message", "").startswith(
+                    f'admission webhook "{webhook}" denied the request: '
+                )
+            return response.status_code == 201
         raise ApplicationError("unsupported_application_probe")
+
+    async def pods(self, namespace, selector):
+        return (await self.get(f"/api/v1/namespaces/{namespace}/pods", params={"labelSelector": selector}))["items"]
+
+    async def check_removal(self, template, *, delete_data):
+        """Refuse before anything is deleted: foreign resources always, user data unless confirmed."""
+        namespaces = {chart["namespace"] for chart in template["charts"]}
+        data = False
+        for rule in template["cleanup"]:
+            for item in (await self.get(rule["path"], missing=True) or {"items": []})["items"]:
+                meta = item["metadata"]
+                if meta.get("namespace") not in namespaces:
+                    raise ApplicationError("application_external_custom_resources")
+                # Not user data: Helm's and Drover's own objects, controller children and built-in defaults.
+                data = data or not (
+                    meta.get("deletionTimestamp") or meta.get("ownerReferences") or OWNER in meta.get("labels", {})
+                    or "meta.helm.sh/release-name" in meta.get("annotations", {})
+                    or meta["name"] in rule.get("builtin", ())
+                )
+        for namespace in sorted(namespaces):
+            claims = await self.get(f"/api/v1/namespaces/{namespace}/persistentvolumeclaims")
+            data = data or bool(claims["items"])
+        if data and not delete_data:
+            raise ApplicationError("application_data_present")
+
+    async def clear_resources(self, rule, *, timeout=180):
+        path = rule["path"]  # list across namespaces so foreign CRs cannot be silently orphaned
+        namespace = rule.get("namespace")
+        try:
+            async with asyncio.timeout(timeout):
+                requested = set()
+                while True:
+                    items = await self.get(path, missing=True)
+                    if not items or not items["items"]:
+                        return
+                    for item in items["items"]:
+                        meta = item["metadata"]
+                        if meta.get("namespace") != namespace or rule.get("guard"):
+                            raise ApplicationError("application_external_custom_resources")
+                    for item in items["items"]:
+                        meta = item["metadata"]
+                        if meta["uid"] not in requested and not meta.get("deletionTimestamp"):
+                            await self.delete(f"{_namespaced(path, namespace)}/{meta['name']}", meta["uid"], foreground=True)
+                            requested.add(meta["uid"])
+                    await asyncio.sleep(3)
+        except TimeoutError:
+            raise ApplicationError("application_removal_timeout") from None
 
     async def verify(self, probes, timeout=180):
         try:
@@ -162,20 +283,14 @@ class Guest:
             raise ApplicationError("application_health_timeout") from None
 
 
-async def _install(row, template, guest, helm, progress):
-    await progress("INSTALLING", "preflight")
-    await guest.verify_size(template["minimum"])
-    inputs = json.loads(decrypt_application_inputs(row.sealed_inputs))
-    charts = template["charts"]
-    if template["id"] != "github-actions":
-        raise ApplicationError("unsupported_application_template")
-    controller, runners = charts
+async def _prepare_github_actions(row, template, guest, inputs):
+    """Apply egress policies and the App Secret; removes write-only values from inputs."""
+    controller, runners = template["charts"]
     extra = get_settings().drover_application_egress_deny_cidrs
     policies = [
         _network_policy(runners["namespace"], extra),
         _network_policy(controller["namespace"], extra, await guest.api_peers()),
     ]
-    await progress("INSTALLING", "prepare_guest")
     for policy in policies:
         namespace = policy["metadata"]["namespace"]
         await guest.namespace(namespace, row.id, create=True)
@@ -184,31 +299,57 @@ async def _install(row, template, guest, helm, progress):
     name = runners["defaults"]["githubConfigSecret"]
     namespace = runners["namespace"]
     # Mapped write-only inputs are rejected by the catalogue loader. Only this request receives them.
-    secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": namespace},
-              "type": "Opaque", "data": {k: base64.b64encode(inputs.pop(k).encode()).decode() for k in tuple(inputs)
-                                              if template["input_schema"]["properties"][k].get("writeOnly")}}
-    await guest.apply(f"/api/v1/namespaces/{namespace}/secrets/{name}", secret)
-    del secret
+    await guest.apply(f"/api/v1/namespaces/{namespace}/secrets/{name}", {
+        "apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": namespace},
+        "type": "Opaque", "data": {k: base64.b64encode(inputs.pop(k).encode()).decode() for k in tuple(inputs)
+                                   if template["input_schema"]["properties"][k].get("writeOnly")},
+    })
+
+
+async def _install(row, template, guest, helm, progress):
+    await progress("INSTALLING", "preflight")
+    await guest.verify_size(template["minimum"])
+    inputs = json.loads(decrypt_application_inputs(row.sealed_inputs))
+    charts = template["charts"]
+    await progress("INSTALLING", "prepare_guest")
+    arc = template["id"] == "github-actions"
+    if arc:
+        await _prepare_github_actions(row, template, guest, inputs)
+    else:
+        for namespace in dict.fromkeys(chart["namespace"] for chart in charts):
+            await guest.namespace(namespace, row.id, create=True)
     checks = template["health"]
+    if arc:
+        selector = ",actions.github.com/scale-set-name=" + inputs["scale_set_name"]
+        checks = [p | {"selector": p["selector"] + selector} if p["type"] == "listener" else p for p in checks]
     for chart in charts:
         await progress("INSTALLING", chart["id"])
         await helm.ensure(chart, inputs)
-        if chart is controller:
-            await guest.verify([p for p in checks if p["type"] == "crd"])
+        # The ARC runner chart needs the CRDs that the controller chart installs.
+        after = [p for p in checks if p["type"] == "crd"] if arc and chart is charts[0] else [
+            p for p in checks if p.get("after") == chart["id"]]
+        if after:
+            await guest.verify(after)
     await progress("VERIFYING", "health_checks")
-    listener_selector = ",actions.github.com/scale-set-name=" + inputs["scale_set_name"]
-    await guest.verify([p | {"selector": p["selector"] + listener_selector} if p["type"] == "listener" else p
-                        for p in checks])
+    await guest.verify(checks, template.get("health_timeout_seconds", 180))
 
 
-async def _remove(row, template, guest, helm, progress):
+async def _remove(row, template, guest, helm, progress, *, delete_data=False):
     charts = {chart["id"]: chart for chart in template["charts"]}
     namespaces = {chart["namespace"]: await guest.namespace(chart["namespace"], row.id, create=False)
                   for chart in charts.values()}
+    if template.get("cleanup"):
+        await progress("REMOVING", "check_user_data")
+        await guest.check_removal(template, delete_data=delete_data)
     for chart_id in template["removal_order"]:
         chart = charts[chart_id]
         if namespaces[chart["namespace"]] is not None:
             await progress("REMOVING", chart_id)
+            for rule in template.get("cleanup", []):
+                if rule["before"] == chart_id:
+                    if "namespace" in rule and namespaces[rule["namespace"]] is None:
+                        rule = rule | {"guard": True}
+                    await guest.clear_resources(rule)
             await helm.remove(chart)
     await progress("REMOVING", "remove_namespaces")
     for name, resource in namespaces.items():
@@ -222,7 +363,7 @@ async def _remove(row, template, guest, helm, progress):
         raise ApplicationError("application_removal_timeout") from None
 
 
-async def execute(cluster_id, project_id, row_id, operation_id):
+async def execute(cluster_id, project_id, row_id, operation_id, *, delete_data=False):
     try:
         factory = get_session_factory()
         async with factory() as session:
@@ -247,8 +388,11 @@ async def execute(cluster_id, project_id, row_id, operation_id):
         async with httpx.AsyncClient(verify=ssl, timeout=15.0, trust_env=False) as client:
             execution_safety.protect_httpx_client(client)
             with Helm(config) as helm:
-                run = _remove if row.action == "remove" else _install
-                await run(row, template, Guest(client, endpoint), helm, progress)
+                guest = Guest(client, endpoint)
+                if row.action == "remove":
+                    await _remove(row, template, guest, helm, progress, delete_data=delete_data)
+                else:
+                    await _install(row, template, guest, helm, progress)
     except (ApplicationError, execution_safety.OwnershipLost):
         raise
     except HelmError as exc:

@@ -77,7 +77,7 @@ async def get_application_template(template_id: str, conn=Depends(auth.get_os_co
     return checked_template(template_id)
 
 
-async def _access(cluster_id, project_id, token_context, *, action, template_id, request_id=None, raw=None):
+async def _access(cluster_id, project_id, token_context, *, action, template_id, request_id=None, raw=None, delete_data=False):
     mutation = action != "get"
     authorize("drover:clusters:scale" if mutation else "drover:clusters:get", {"project_id": project_id}, token_context)
     factory = get_session_factory()
@@ -102,14 +102,16 @@ async def _access(cluster_id, project_id, token_context, *, action, template_id,
             raise HTTPException(404, "application_installation_not_found")
         elif action == "retry":
             if row.state == "FAILED":
-                await installs.queue(session, cluster_id, project_id, row, row.action, request_id=request_id)
+                await installs.queue(session, cluster_id, project_id, row, row.action, request_id=request_id,
+                                     delete_data=await installs.removal_deletes_data(session, row))
             elif row.state not in installs.BUSY:
                 raise HTTPException(409, "application_not_failed")
         elif action == "remove":
             if row.state in installs.BUSY and row.action != "remove":
                 raise HTTPException(409, "application_installation_busy")
             if row.state not in {"REMOVING", "REMOVED"}:
-                await installs.queue(session, cluster_id, project_id, row, "remove", request_id=request_id)
+                await installs.queue(session, cluster_id, project_id, row, "remove", request_id=request_id,
+                                     delete_data=delete_data)
         await session.flush()
         return ApplicationStatus.model_validate(row, from_attributes=True)
 
@@ -134,7 +136,7 @@ async def retry_application(cluster_id: str, template_id: str, request: Request,
 
 
 @router.delete(_PATH, status_code=202, response_model=ApplicationStatus)
-async def remove_application(cluster_id: str, template_id: str, request: Request,
+async def remove_application(cluster_id: str, template_id: str, request: Request, delete_data: bool = False,
                              conn=Depends(auth.get_os_conn), context=Depends(auth.get_token_info)):
     return await _access(cluster_id, conn._afterglow_project_id, context, action="remove", template_id=template_id,
-                         request_id=getattr(request.state, "correlation_id", None))
+                         request_id=getattr(request.state, "correlation_id", None), delete_data=delete_data)

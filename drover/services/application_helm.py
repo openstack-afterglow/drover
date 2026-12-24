@@ -1,6 +1,7 @@
 """Private, bounded Helm subprocesses. CLI diagnostics are never propagated."""
 
 import asyncio
+import hashlib
 import json
 import os
 import tempfile
@@ -8,6 +9,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from copy import deepcopy
 from pathlib import Path
 
+import httpx
 import yaml
 
 from drover.services import execution_safety
@@ -19,16 +21,55 @@ class HelmError(RuntimeError):
 
 def chart_values(chart, inputs):
     values = deepcopy(chart["defaults"])
-    for key, dest in chart["input_mapping"].items():
+    for key, paths in chart["input_mapping"].items():
         value = inputs[key]
         if key == "container_mode" and value == "none":
             continue  # ARC's default is an unprivileged runner without a sidecar.
-        *parents, leaf = dest.split(".")
-        target = values
-        for parent in parents:
-            target = target.setdefault(parent, {})
-        target[leaf] = value
+        for path in [paths] if isinstance(paths, str) else paths:
+            *parents, leaf = path.split(".")
+            target = values
+            for parent in parents:
+                target = target.setdefault(parent, {})
+            target[leaf] = value
     return values
+
+
+async def download_chart(source, digest, destination):
+    """Download a bounded archive over HTTPS and verify bytes before invoking Helm."""
+    checksum = hashlib.sha256()
+    size = 0
+    try:
+        async with asyncio.timeout(90), httpx.AsyncClient(timeout=15, trust_env=False) as client:
+            url = httpx.URL(source)
+            for _ in range(6):
+                if url.scheme != "https" or not url.host or url.userinfo:
+                    raise HelmError("chart_download_failed")
+                async with client.stream("GET", url) as response:
+                    if response.is_redirect and response.next_request is not None:
+                        url = response.next_request.url
+                        continue
+                    if response.is_redirect and "location" in response.headers:
+                        url = url.join(response.headers["location"])
+                        continue
+                    response.raise_for_status()
+                    with destination.open("xb") as archive:
+                        async for chunk in response.aiter_bytes():
+                            size += len(chunk)
+                            if size > 32 * 1024 * 1024:
+                                raise HelmError("chart_download_failed")
+                            checksum.update(chunk)
+                            archive.write(chunk)
+                    break
+            else:
+                raise HelmError("chart_download_failed")
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError):
+        raise HelmError("chart_download_failed") from None
+    if "sha256:" + checksum.hexdigest() != digest:
+        raise HelmError("chart_checksum_mismatch")
+
+
+def chart_name(chart):
+    return chart.get("name") or chart["source"].rsplit("/", 1)[-1]
 
 
 class Helm:
@@ -110,7 +151,7 @@ class Helm:
 
     async def ensure(self, chart, inputs):
         current = await self.release(chart)
-        name = chart["source"].rsplit("/", 1)[-1]
+        name = chart_name(chart)
         expected = f"{name}-{chart['version']}"
         if current is not None:
             if current["chart"] != expected:
@@ -121,12 +162,17 @@ class Helm:
                 # No upgrades to another version are admitted. Clear the interrupted release before repair.
                 await self.remove(chart)
         with tempfile.TemporaryDirectory(dir=self.root) as unpack_dir:
-            await self.run([
-                "pull", f"{chart['source']}@{chart['digest']}", "--version", chart["version"],
-                "--untar", "--untardir", unpack_dir,
-            ])
-            local = Path(unpack_dir) / name
-            manifest = yaml.safe_load((local / "Chart.yaml").read_text())
+            if chart["source"].startswith("oci://"):
+                await self.run([
+                    "pull", f"{chart['source']}@{chart['digest']}", "--version", chart["version"],
+                    "--untar", "--untardir", unpack_dir,
+                ])
+                local = Path(unpack_dir) / name
+                manifest = yaml.safe_load((local / "Chart.yaml").read_text())
+            else:
+                local = Path(unpack_dir) / f"{name}.tgz"
+                await download_chart(chart["source"], chart["digest"], local)
+                manifest = yaml.safe_load(await self.run(["show", "chart", str(local)], output=True))
             if (manifest["name"], manifest["version"]) != (name, chart["version"]):
                 raise HelmError("chart_identity_mismatch")
             with self._private_file(yaml.safe_dump(chart_values(chart, inputs))) as values:
@@ -142,7 +188,7 @@ class Helm:
         current = await self.release(chart)
         if current is None:
             return
-        name = chart["source"].rsplit("/", 1)[-1]
+        name = chart_name(chart)
         if current["chart"] != f"{name}-{chart['version']}":
             raise HelmError("helm_release_conflict")
         await self.run([

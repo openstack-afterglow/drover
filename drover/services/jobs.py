@@ -313,7 +313,9 @@ async def _dispatch_job(
     if kind == _APPLICATION_JOB:
         from drover.services.application_worker import execute
 
-        await execute(cluster_id, project_id, payload["installation_id"], operation_id)
+        await execute(
+            cluster_id, project_id, payload["installation_id"], operation_id, delete_data=payload.get("delete_data") is True,
+        )
         return
 
     if kind == "create":

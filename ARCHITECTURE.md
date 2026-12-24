@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "592c031b9d1ff3f93e652633059771aa23d79f3e61258c58847dfbfaf49256f4",
-  "reviewed_at": "2026-12-24T15:46:09Z",
-  "summary": "Keep clusters ACTIVE on transient reconcile failures; admit reauthorization and ACTIVE recovery of reconcile-owned ERROR from recorded operations; add can_reauthorize. No topology, schema, dependency or deployment change."
+  "source_sha256": "2b84a46a50dde1b443987f1c36dc2cc05be30c96696eda16c65f5c47ae79a1ec",
+  "reviewed_at": "2026-12-24T18:46:10Z",
+  "summary": "Application engine: declarative health probes and custom-resource cleanup, SHA-256 verified HTTPS chart archives, removal that refuses user data unless delete_data=true is carried in the durable job payload. github-actions manifest unchanged. No schema, migration, dependency or deployment change."
 }
 ```
 <!-- architecture-review:end -->
