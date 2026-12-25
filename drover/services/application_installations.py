@@ -20,7 +20,7 @@ SAFE_ERRORS = frozenset({
     "application_external_custom_resources", "application_health_timeout",
     "application_job_mismatch", "application_minimum_capacity", "application_removal_timeout",
     "application_version_unavailable", "chart_checksum_mismatch",
-    "chart_download_failed", "chart_identity_mismatch", "cluster_not_active",
+    "chart_download_failed", "chart_identity_mismatch", "cluster_api_unreachable", "cluster_not_active",
     "helm_command_failed", "helm_release_conflict", "helm_release_not_deployed", "helm_release_not_removed",
     "kubeconfig_unavailable", "kubernetes_api_endpoints_missing", "kubernetes_request_failed",
     "namespace_conflict", "namespace_terminating", "unsupported_application_probe", "unsupported_application_template",

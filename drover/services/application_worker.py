@@ -4,6 +4,7 @@ import asyncio
 import base64
 import ipaddress
 import json
+import time
 from decimal import Decimal
 
 import httpx
@@ -81,16 +82,33 @@ def _memory_mib(quantity):
     return Decimal(quantity) / 1024**2
 
 
+# How long one Kubernetes request may wait for an API server that does not answer.
+API_OUTAGE_SECONDS = 300
+
+
 class Guest:
     def __init__(self, client, url):
         self.client = client
         self.url = url.rstrip("/")
 
     async def request(self, method, path, *, accepted=(200,), **kwargs):
-        response = await self.client.request(method, self.url + path, **kwargs)
-        if response.status_code not in accepted:
-            raise ApplicationError("kubernetes_request_failed")
-        return response
+        # Every request here may be sent again: reads, server-side apply, dry runs, a namespace create that
+        # accepts 409, and deletes bound to a UID. A small control plane can stop answering for minutes while
+        # it pulls large images, which must not use up the job's attempts.
+        deadline = time.monotonic() + API_OUTAGE_SECONDS
+        while True:
+            try:
+                response = await self.client.request(method, self.url + path, **kwargs)
+            except httpx.TransportError:
+                response = None
+            if response is not None and response.status_code in accepted:
+                return response
+            if response is not None and response.status_code not in (429, 502, 503, 504):
+                raise ApplicationError("kubernetes_request_failed")
+            if time.monotonic() >= deadline:
+                raise ApplicationError("cluster_api_unreachable" if response is None else "kubernetes_request_failed")
+            await execution_safety.ownership_checkpoint()
+            await asyncio.sleep(5)
 
     async def get(self, path, *, missing=False, **kwargs):
         response = await self.request("GET", path, accepted=(200, 404) if missing else (200,), **kwargs)

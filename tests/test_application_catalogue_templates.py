@@ -510,3 +510,50 @@ async def test_refused_removal_uninstalls_nothing(monkeypatch):
     with pytest.raises(worker.ApplicationError):
         await worker._remove(row, template, guest, helm, AsyncMock())
     assert calls == []
+
+
+# An API server that stops answering
+
+
+async def test_requests_wait_for_an_api_server_that_stops_answering(monkeypatch):
+    monkeypatch.setattr(worker.asyncio, "sleep", AsyncMock())
+    replies = [httpx.ConnectTimeout("down"), httpx.ReadError("reset"), httpx.Response(503), httpx.Response(200, json={"ok": 1})]
+
+    def handler(request):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    assert await guest_for(handler).get("/readyz") == {"ok": 1}
+    assert replies == []
+
+
+@pytest.mark.parametrize("failure, code", [
+    (httpx.ConnectTimeout("down"), "cluster_api_unreachable"), (httpx.Response(503), "kubernetes_request_failed"),
+])
+async def test_an_outage_longer_than_the_limit_is_reported(monkeypatch, failure, code):
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(worker.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def handler(request):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    with pytest.raises(worker.ApplicationError, match=code):
+        await guest_for(handler).get("/readyz")
+    assert code in installs.SAFE_ERRORS
+
+
+async def test_a_refused_request_is_not_repeated():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(403)
+
+    with pytest.raises(worker.ApplicationError, match="kubernetes_request_failed"):
+        await guest_for(handler).get("/api/v1/nodes")
+    assert len(calls) == 1
