@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — applications survive a short API outage
+## 0.4.24 — applications survive a short API outage
 
 ### 한국어
 
