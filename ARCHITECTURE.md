@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "5030849b4ce25970ea83e862a90fad39174b0c3ee0ab64f4c4be8518fc3b56ed",
-  "reviewed_at": "2026-12-24T21:40:49Z",
-  "summary": "Argo CD, Ray, Slurm and Kubeflow Trainer templates merged with 0.4.22"
+  "source_sha256": "9f3ee3491f772d22308be9bc6b26c3b00a16273b0c1cce612c8e953790a169d1",
+  "reviewed_at": "2026-12-25T08:15:03Z",
+  "summary": "Release 0.4.23; four more application templates"
 }
 ```
 <!-- architecture-review:end -->

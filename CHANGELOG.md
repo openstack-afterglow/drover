@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — four more application templates
+## 0.4.23 — four more application templates
 
 ### 한국어
 
