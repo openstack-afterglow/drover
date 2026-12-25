@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — applications survive a short API outage
+
+### 한국어
+
+- 상태: **미배포**.
+- 수정: 애플리케이션 설치·제거 중 클러스터 API가 응답하지 않으면 요청마다 최대 5분 동안 다시 시도합니다. 전에는 약 1분 만에 작업 시도 3회를 모두 써서 실패했습니다. 계속 응답하지 않으면 `cluster_api_unreachable`로 알립니다.
+
+### English
+
+- Status: **not deployed**.
+- Fixed: application installs and removals now wait up to 5 minutes per request for a cluster API that stops answering, instead of using up all three job attempts in about a minute. A longer outage reports `cluster_api_unreachable`.
+
 ## 0.4.23 — four more application templates
 
 ### 한국어
