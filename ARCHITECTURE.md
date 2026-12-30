@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "bf2bda880aaf77de224a5272fbc36d0df02c17d8134064392721cb4cbdc663cc",
-  "reviewed_at": "2026-12-25T10:29:17Z",
-  "summary": "Release 0.4.24; applications wait out a short cluster API outage"
+  "source_sha256": "5565067cf4a48e9de5e7a42d3f004d55dbc45435fa5f233c3f912215ddce7766",
+  "reviewed_at": "2026-12-30T05:19:07Z",
+  "summary": "Release 0.4.25; security dependency lock updates only; no migration or configuration change"
 }
 ```
 <!-- architecture-review:end -->
