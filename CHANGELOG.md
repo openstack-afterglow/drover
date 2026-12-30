@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.25 — security dependency updates
 
 ### 한국어
 
