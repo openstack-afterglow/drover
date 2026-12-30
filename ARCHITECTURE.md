@@ -343,9 +343,9 @@ Architecture maintenance는 문서 작업이 아니라 source snapshot을 확인
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "bf2bda880aaf77de224a5272fbc36d0df02c17d8134064392721cb4cbdc663cc",
-  "reviewed_at": "2026-12-25T10:29:17Z",
-  "summary": "Release 0.4.24; applications wait out a short cluster API outage"
+  "source_sha256": "f636d3d3210982a1f25d0074605809d64df4d45a9480a8811bf1eb7abb4a5602",
+  "reviewed_at": "2026-12-30T03:00:25Z",
+  "summary": "Security lock upgrade only (uv.lock certifi/msgpack and, where flagged, urllib3/setuptools); no source, contract or structure change"
 }
 ```
 <!-- architecture-review:end -->
